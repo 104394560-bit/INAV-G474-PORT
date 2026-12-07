@@ -1,0 +1,89 @@
+# =============================================================================
+# INAV STM32G474 / BETAFPVG473 移植 —— 云端一键编译
+#
+# 用法：把 port/ 整个目录作为仓库根目录推到 GitHub，然后在 Actions 页
+#       手动运行 "Build INAV G474"，或 push 触发。
+#       产物（两个 hex + 完整 build.log）在 Artifacts 里下载。
+#
+# 说明：第一次几乎一定会编译失败 —— 这是刻意保留的迭代入口。
+#       把 build.log 发回，按报错逐个修 drivers/ 下的胶水层即可。
+# =============================================================================
+name: Build INAV G474 (BETAFPVG473)
+
+on:
+  workflow_dispatch:
+    inputs:
+      inav_ref:
+        description: 'INAV 分支/标签'
+        required: true
+        default: 'maintenance-10.x'
+      bf_ref:
+        description: 'Betaflight 分支/标签（G4 底层库来源）'
+        required: true
+        default: 'master'
+      skip_build:
+        description: '只准备源码不打编译（排查用）'
+        required: true
+        default: 'false'
+  push:
+    branches: [ main, master ]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'scripts/**'
+      - 'cmake/**'
+      - 'target/**'
+      - 'src/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout port repo
+        uses: actions/checkout@v4
+        with:
+          path: portrepo
+
+      - name: Install host build tools
+        # INAV 的 cmake/arm-none-eabi.cmake 会自动下载 ARM GCC 到 downloads/，
+        # 这里只需宿主侧的 cmake/ninja/git + 生成 IO 定义用的 ruby。
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git curl ca-certificates \
+            python3 ruby bzip2 xz-utils unzip wget
+          cmake --version | head -1
+          ninja --version
+
+      - name: Run full build pipeline
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          bash portrepo/scripts/build_all.sh \
+            --work "$GITHUB_WORKSPACE/work" \
+            --port "$GITHUB_WORKSPACE/portrepo" \
+            --inav-ref "${{ github.event.inputs.inav_ref || 'maintenance-10.x' }}" \
+            --bf-ref   "${{ github.event.inputs.bf_ref   || 'master' }}" \
+            --skip-build "${{ github.event.inputs.skip_build || 'false' }}" \
+            2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Collect hex, map and logs
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          find "$GITHUB_WORKSPACE/work/inav" -type f \( -name '*.hex' -o -name '*.bin' -o -name '*.map' \) \
+            -print 2>/dev/null | while read -r f; do cp "$f" "$GITHUB_WORKSPACE/out/"; done
+          cp "$GITHUB_WORKSPACE/build.log" "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          echo "----- collected -----"
+          ls -la "$GITHUB_WORKSPACE/out" || true
+
+      - name: Upload artifacts (hex + full log)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BETAFPVG473-INAV-G4-run${{ github.run_number }}
+          path: ${{ github.workspace }}/out/
+          if-no-files-found: warn
+          retention-days: 14
