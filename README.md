@@ -93,12 +93,12 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | 云端编译流水线（CI/Docker/脚本） | ✅ 完成 | 能自动拉源码、同步 G4 库、注入、触发编译、上传日志/hex |
 | CMake 构建集成 | ✅ 完成 | `stm32g4.cmake` 已挂进 `include(stm32g4)`，仿 F7/HAL |
 | Target 硬件定义 | ✅ 完成 | 引脚、SPI/I2C/UART、ICM42688P、双接收机变体 |
-| 时钟树 / DMA / Flash 写入 / ADC / USB / IO / Timer | ✅ 编译链接通过 | 144MHz + PLLQ=6(48MHz USB)、DMAMUX、ADC345、HAL PCD USB、12 定时器表 |
-| 固件体积 | ✅ 442324 B / 496 KB（87.09%） | `-Os`；RAM 87232 B / 96 KB（88.74%），CCM 12780 B（栈+fastram） |
-| **两个可刷 `.hex`** | ✅ **已产出修复版**（run#20，9.1.0） | 使用 `BETAFPVG473_INAV9.1.0_{ELRS-CRSF,DJI-SBUS}_r20_fixed_flat.hex`，各 458708 B 映像（0x08000000–0x0806FFD3），0 地址空洞。run#17 旧版启动会卡在 SystemInit，已停用 |
-| **硬件实飞验证** | 🔴 未做 | 需要你在试验板上刷机验证（见第 8 节） |
+| 时钟树 / DMA / Flash 写入 / ADC / USB / IO / Timer | ✅ 编译链接通过 | HSI16→PLL 144MHz SYSCLK；USB 用 HSI48 + CRS(USB SOF) 校准并明确选择 `CLK48SEL=HSI48`；DMAMUX、ADC345、HAL PCD USB、12 定时器表 |
+| 固件体积 | ✅ 442452 B / 496 KB（87.11%） | `-Os`；RAM 87232 B / 96 KB（88.74%），CCM 12780 B（栈+fastram） |
+| **两个可刷 `.hex`** | ✅ **已产出 USB 时钟修复版**（run#22，9.1.0） | 使用 `BETAFPVG473_INAV9.1.0_{ELRS-CRSF,DJI-SBUS}_r22_usb48_flat.hex`，各 458836 B 映像（0x08000000–0x08070053），0 地址空洞。run#17–#21 的旧版 USB 均不枚举，已停用 |
+| **硬件实飞验证** | 🔴 未做 | 需要你在试验板上刷机验证 USB COM 口、传感器识别与首飞（见第 8 节） |
 
-**历史**：run#1–#13 是逐层打通的过程（配置 → 编译 → 链接 → 体积），完整记录见 5.1。当前状态是「**能编出固件**」，不等于「能飞」——后者只能靠上板验证。
+**历史**：run#1–#13 是逐层打通的过程（配置 → 编译 → 链接 → 体积），run#15–#22 是切到 INAV 9.1.0 正式 tag 后修启动与 USB 枚举的过程，完整记录见 5.1。当前状态是「**能编出按 BF 同板时钟方案配置 USB 的固件**」，仍不等于「能飞」——COM 口枚举、传感器识别和飞行都要靠上板验证。
 
 ### 5.1 云端迭代记录
 
@@ -122,7 +122,9 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | **run#17** | **✅ 绿勾：9.1.0 两个 hex 产出** | 上一轮 USB 签名冲突 | 两个变体各 393/393 通过；FLASH1 442756 B / 496 KB（87.17%），RAM 87232 B / 96 KB（88.74%），CCM 12780 B。原 hex 27716 条记录、0 校验和错误、范围 0x08000000–0x08070183（459140 B）、`SP=0x20020000`、`Reset=0x08059D81`。另生成无空洞 `_flat.hex`（28706 条、0 校验错误、与原 hex 逐字节一致）。**该版烧录成功但无 USB，已由 run#18 修复启动死等** |
 | **run#18** | **✅ 绿勾：去掉启动期 HAL tick 依赖** | run#17 烧录成功、重新上电无 COM 口。根因：`SystemInit()` 在 `main()` 前调用 `HAL_RCC_OscConfig()` / `HAL_RCC_ClockConfig()`，依赖 `HAL_GetTick()` 超时，但此时 SysTick 未启动，PLL 等待死循环 | **已修**：改为纯 CMSIS 寄存器配置 HSI16→PLL 144MHz，用本地忙等超时，不再调用 HAL RCC API。后续静态复核又发现并补齐 G4 的 PLL 输出使能位，见 run#20 |
 | **run#19** | **✅ 绿勾：修正 SYSCLK 状态等待** | G4 的 `SWS` 是两位状态码（HSI=01/HSE=10/PLL=11），不能像 RDY 位一样只判断非零，否则可能在尚未切到 PLL 时提前返回 | **已修**：等待函数改为精确比较 `(CFGR & SWS) == SWS_PLL` |
-| **run#20** | **✅ 绿勾：最终启动修复版** | 继续核对 RM0440/CMSIS 发现手写 PLLCFGR 缺少 `PLLQEN` 和 `PLLREN`；缺少它们时 PLL 即使锁定，USB 48MHz 与 SYSCLK 也不会有输出。另补上从 ROM DFU 跳转时先切 HSI、等 SWS、关闭旧 PLL 的安全序列 | **已修**：PLLCFGR 显式设置 `PLLQEN | PLLREN`，并安全重配时钟。两个变体各 393/393 通过；FLASH1 442324 B / 496 KB（87.09%），映像 458708 B，`SP=0x20020000`、`Reset=0x08059BE1`；flat hex 28678 条、0 校验错误、0 空洞 |
+| **run#20** | **✅ 绿勾：启动时钟修复版** | 继续核对 RM0440/CMSIS 发现手写 PLLCFGR 缺少 `PLLQEN` 和 `PLLREN`；缺少它们时 PLL 即使锁定，PLLQ/PLLR 也不会有输出。另补上从 ROM DFU 跳转时先切 HSI、等 SWS、关闭旧 PLL 的安全序列 | **已修**：PLLCFGR 显式设置 `PLLQEN \| PLLREN`，并安全重配时钟。两个变体各 393/393 通过；FLASH1 442324 B / 496 KB（87.09%），映像 458708 B，`SP=0x20020000`、`Reset=0x08059BE1`；flat hex 28678 条、0 校验错误、0 空洞。**实测仍无 COM 口，见 run#21/#22** |
+| **run#21** | **✅ 绿勾：LED 启动诊断版** | run#20 仍不枚举 USB。为区分「没进 main」与「USB 初始化失败」，在 SystemInit/INAV init/USB 前后注入 5 段 LED 阶段码 | 视频逐帧分析：上电后绿灯持续约 1 Hz 周期闪烁、蓝灯随后常亮，说明复位向量、SystemInit 与应用循环都在跑；两颗 LED 极性/复用使阶段码难以精确读数，但已排除「固件完全没启动」。FLASH1 442516 B / 496 KB（87.13%），映像 458900 B，`Reset=0x08059CA1` |
+| **run#22** | **✅ 绿勾：按 BF 4.5.1 补齐 USB 48MHz 时钟** | 对照同板 BF 4.5.1：其 `SystemClock_Config()` 明确 `HSI48State=ON`、`UsbClockSelection=RCC_USBCLKSOURCE_HSI48` 并用 CRS 以 USB SOF 校准；我们此前只配了 PLLQ，既没开 HSI48，也没写 `RCC->CCIPR.CLK48SEL`，USB FS Device 实际拿不到有效 48MHz 时钟。另 PMA 地址按自己推算放在 0x40 起，未采用 BF 实测布局 | **已修**：`target/system_stm32g4xx.c` 开 HSI48、等待 HSI48RDY、清 `CLK48SEL` 选 HSI48、ADC12/345 选 SYSCLK、配置 CRS(USB SOF, RELOAD=47999, FELIM=34, TRIM=32)；`drivers/system_stm32g4xx.c` 关 UCPD dead-battery 下拉；`usbd_conf_stm32g4xx.c` 改用 BF 的 0x14/0x54/0x94/0xD4/0x114 PMA 布局；移除 run#21 LED 诊断以恢复正式启动。两个变体各 393/393 通过；FLASH1 442452 B / 496 KB（87.11%），映像 458836 B，`SP=0x20020000`、`Reset=0x08059C61`；flat hex 28687 条、0 校验错误、0 空洞 |
 
 > 已核实：`target_stm32`（`cmake/stm32.cmake:349-350, 367`）确实把 `COMPILE_DEFINITIONS` 传给编译器；run#5 的编译命令行里同时出现了 `-DG4_RX_VARIANT_CRSF` / `-DG4_RX_VARIANT_SBUS`，说明 run#3 的修复生效、两个变体宏在编译期有效，两个 hex 会有真实差异。
 >
@@ -133,7 +135,7 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 ## 6. 关键技术与风险
 
 - **容量**：512KB Flash。INAV 导航栈（定点/定高/返航 + GPS/MAG/BARO + O4 MSP DisplayPort）官方同级固件实测约 440–470KB，理论上塞得进；`common.h` 对 ≤512KB 目标已自动裁掉 MAVLink/Geozone 等大块。加 G4 HAL 开销后余量很紧，真溢出按「多余 RX 协议 → VTX 遥测 → 黑匣子」顺序裁。**以实际编译 size 为准**。
-- **USB/VCP**：G4 是普通 USB FS Device（非 OTG），INAV 的 `vcpf4` 用不了，改走 HAL PCD；这是最容易卡住的一环。
+- **USB/VCP**：G4 是普通 USB FS Device（非 OTG），INAV 的 `vcpf4` 用不了，改走 HAL PCD；而且 USB 有独立 48MHz 时钟域，无晶振板必须按 BF 4.5.1 开 HSI48、选 `CLK48SEL=HSI48`、配置 CRS(USB SOF)，PMA 地址也采用 BF 实测布局。只配 PLLQ 不会让 USB 自动工作。
 - **PC13 电机输出**：G4 上 PC13 只暴露互补(N)定时器通道，DShot 需验证 DMA 路径，必要时改 DShot bitbang。
 - **刷机风险（务必遵守）**：
   1. 刷之前**先备份 Betaflight 的 `diff all`**；
@@ -145,20 +147,20 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 ## 7. 下一步（我们的分工）
 
-- **你**：准备试验板 + ST-Link（DFU 也能刷，但 ST-Link 能救砖）；按第 8 节刷机、卸桨上电、把现象告知我。
-- **我**：按现象继续调（传感器识别、OSD、定点/定高/返航参数、DShot/电机方向）。
+- **你**：刷 run#22 的 `_r22_usb48_flat.hex`，卸桨、只接 USB 上电，先确认电脑是否出现 COM 口；再把 `version` / `status` 和现象告知我。
+- **我**：按现象继续调（若仍不枚举则用 ST-Link 查 USB 寄存器；枚举成功后调传感器识别、OSD、定点/定高/返航参数、DShot/电机方向）。
 - **不承诺**：硬件一次成功。这是社区首个 G474 的 INAV 移植，编译通过 ≠ 能飞；但所有寄存器级差异已经逐条落地并有据可查（5.1）。
 
 ---
 
 ## 8. 刷机与首飞（拿到 hex 之后）
 
-> ✅ **9.1.0 修复版已交付（2026-12-08，CI run#20 成功）**：默认构建基准为 `9.1.0` tag，与 **INAV Configurator 9.1.1** 匹配。run#18–#20 修复了启动时钟的 HAL tick 死等、SWS 状态等待和 PLLQ/PLLR 输出使能问题。两个变体各 442,324 B 代码 / 496 KB（87.09%），RAM 87,232 B / 96 KB（88.74%），CCM 12,780 B / 32 KB。
+> ✅ **9.1.0 USB 48MHz 时钟修复版已交付（2026-12-08，CI run#22 成功）**：默认构建基准为 `9.1.0` tag，与 **INAV Configurator 9.1.1** 匹配。run#22 按同板 Betaflight 4.5.1 补齐 HSI48 + CRS(USB SOF) + `CLK48SEL=HSI48`，并改用 BF 实测 PMA 布局、关闭 UCPD dead-battery 下拉、移除启动 LED 诊断。两个变体各 442,452 B 代码 / 496 KB（87.11%），RAM 87,232 B / 96 KB（88.74%），CCM 12,780 B / 32 KB。
 >
-> - `BETAFPVG473_INAV9.1.0_ELRS-CRSF_r20_fixed_flat.hex` ← **只刷这个新版**
-> - `BETAFPVG473_INAV9.1.0_DJI-SBUS_r20_fixed_flat.hex` ← **只刷这个新版**
+> - `BETAFPVG473_INAV9.1.0_ELRS-CRSF_r22_usb48_flat.hex` ← **只刷这个新版**
+> - `BETAFPVG473_INAV9.1.0_DJI-SBUS_r22_usb48_flat.hex` ← **只刷这个新版**
 >
-> 旧的无 `_r20_fixed` 文件来自 run#17，虽然能烧录，但会在 `SystemInit()` 中死等，不枚举 USB，**不要继续使用**。修复版 flat hex 单段连续、0 地址空洞；校验：27,687 条原始记录、0 校验和错误、映像 458,708 B、`SP=0x20020000`、`Reset=0x08059BE1`。也提供原版 `.hex` 与供 CubeProgrammer / `dfu-util` 使用的 `.bin`。
+> run#17–#21 的旧文件虽然能烧录，但 USB 均不枚举，**不要继续使用**。run#22 flat hex 单段连续、0 地址空洞；校验：27,697 条原始记录、0 校验和错误、映像 458,836 B、`SP=0x20020000`、`Reset=0x08059C61`。也提供原版 `.hex` 与供 CubeProgrammer / `dfu-util` 使用的 `.bin`。
 
 **先备份**：Betaflight 连上后 `diff all` → 存文本，`resource list` 也存一份。刷了 INAV 之后 BF 配置就没了。
 
@@ -166,8 +168,8 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 | 你的接收机 | 刷这个 |
 |---|---|
-| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV9.1.0_ELRS-CRSF_r20_fixed_flat.hex` |
-| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV9.1.0_DJI-SBUS_r20_fixed_flat.hex` |
+| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV9.1.0_ELRS-CRSF_r22_usb48_flat.hex` |
+| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV9.1.0_DJI-SBUS_r22_usb48_flat.hex` |
 
 两个固件协议都编进去了，区别只在**默认** `serialrx_provider` 与串口用途；刷错也能在 CLI 里改回来。
 
@@ -180,23 +182,37 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 3. **ST-Link / SWD**：GND/3V3/SWDIO/SWCLK → CubeProgrammer 烧 hex，能读回、能救砖（但 INAV 跑起来后 I2C 占 PA13/PA14，见风险点 2）。
 4. **BF 配置器**：`Load Firmware [Local]` 也能烧本地 hex；BF CLI 里输 `bl` 可直接重启进 DFU（INAV CLI 是 `dfu`），比按 BOOT 键可靠。
 
-### 8.1 「烧录成功但无 COM 口」排查（run#17 → run#18）
+### 8.1 「烧录成功但无 COM 口」排查（run#17 → run#22）
 
-**实测现象**：9.1.1 客户端显示烧录成功，重新上电无 COM 口、INAV 连不上；切回 Betaflight 能正常出现 COM 口。说明 DFU、USB 线、驱动和板子供电都正常，问题在 INAV 启动路径。
+**实测现象**：9.1.1 客户端显示烧录成功，重新上电无 COM 口、INAV 连不上；切回 Betaflight 能正常出现 COM 口。说明 DFU、USB 线、驱动和板子供电都正常，问题在 INAV 启动路径或 USB 外设配置。
 
-**已确认根因（run#18–#20 已修）**：`target/system_stm32g4xx.c` 的 `SystemInit()` 在 `main()` 之前调用 `HAL_RCC_OscConfig()` 和 `HAL_RCC_ClockConfig()`。这两个 HAL API 使用 `HAL_GetTick()` 做超时判断，但启动阶段 SysTick 尚未启动，tick 不递增；配置 PLL 时会进入死等。结果是固件已经写入 Flash，但 CPU 永远走不到 `main()` 和 USB 初始化。后续复核还发现手写 PLL 配置必须设置 G4 专有的 `PLLQEN` / `PLLREN` 输出使能位，并精确等待 SWS=PLL。
+**逐层结论**：
 
-**修复**：`SystemInit()` 已改成纯 CMSIS 寄存器实现，用本地忙等超时完成 HSI16 → PLL 144MHz（PLLQ=6 → USB 48MHz），设置 `PLLQEN | PLLREN`，不再依赖 HAL tick。请只刷带 `_r20_fixed` 的文件。
+1. run#18–#20 修掉 pre-main 的 HAL tick 死等、SWS 状态判断和 PLLQ/PLLR 输出使能；但 run#20 实测仍无 COM 口。
+2. run#21 LED 诊断视频逐帧分析：约 3.4s 起绿色 LED 周期闪烁，约 4.3s 起蓝色 LED 常亮且绿灯继续约 1Hz 闪烁。说明复位向量、SystemInit、INAV init 与后续循环都在执行，「CPU 完全没启动」可以排除；两颗 LED 的极性/复用使阶段码不能精确读数，但结论足够指向 USB 枚举。
+3. 对照 Betaflight 4.5.1 的同板实现，找到真正遗漏：G4 USB 是独立 48MHz 时钟域，BF 明确开 `HSI48`、选 `RCC_USBCLKSOURCE_HSI48`（`RCC->CCIPR.CLK48SEL=00`）并配置 CRS 用 USB SOF 校准。我们此前只配置 PLLQ，既没开 HSI48，也没写时钟源选择；USB FS Device 无有效时钟，自然没有 D+/D- 枚举。
 
-**如果 run#18 仍无 COM 口，按顺序判断**：
+**run#22 修复**：`target/system_stm32g4xx.c` 开 HSI48 并等待就绪，清 `CLK48SEL`、把 ADC12/345 选到 SYSCLK，配置 CRS(USB SOF / RELOAD=47999 / FELIM=34 / TRIM=32)；`drivers/system_stm32g4xx.c` 关掉 UCPD dead-battery 下拉；`usbd_conf_stm32g4xx.c` 改用 BF 实测 PMA 布局 `0x14 / 0x54 / 0x94 / 0xD4 / 0x114`；同时移除诊断闪烁恢复正式启动。请只刷带 `_r22_usb48` 的文件。
 
-1. 用 CubeProgrammer 连接 DFU，读 `0x08000000` 前 8 字节，应为 `E1 9B 05 08 00 00 02 20`（Reset=`0x08059BE1`、SP=`0x20020000`）。不一致说明写入的不是 run#20。
-2. 若有 ST-Link，在 I2C 尚未占用 PA13/PA14 时暂停执行，检查 PC 是否停在 `SystemInit`；run#18 的 PC 应能进入 `main`。
+**如果 run#22 仍无 COM 口，按顺序判断**：
+
+1. 用 CubeProgrammer 连接 DFU，读 `0x08000000` 前 8 字节，应为 `61 9C 05 08 00 00 02 20`（Reset=`0x08059C61`、SP=`0x20020000`）。不一致说明写入的不是 run#22。
+2. 若有 ST-Link，在 I2C 尚未占用 PA13/PA14 时暂停执行，检查 `RCC->CRRCR` 的 `HSI48RDY`、`RCC->CCIPR.CLK48SEL`、`RCC->APB1ENR1.USBEN` 与 `USB->CNTR`；这些决定 USB 是否有时钟并已启动。
 3. 检查 USB 是否只接了 5V 没接 D+/D-；Betaflight 能枚举说明这一项通常没问题。
-4. 若 ST-Link 显示已经跑到 `main` 仍无 USB，下一轮重点查 PA11/PA12 AF10、USB 时钟与 PMA 配置，不要再怀疑 DFU 写入。
-5. ROM bootloader 擦不掉，不会真变砖；按住 BOOT 仍能回 DFU。
+4. ROM bootloader 擦不掉，不会真变砖；按住 BOOT 仍能回 DFU。
 
 **刷完后**：用 **INAV Configurator 9.1.1** 连接；`version` 第一行应是 `INAV 9.1.0 ... BETAFPVG473`。
+
+### 8.2 run#21 诊断视频结论（已完成）
+
+用户提供的 16.4 秒、30fps 上电视频已逐帧分析：约 3.4 秒起绿色 LED 出现周期性亮灭，约 4.3 秒起蓝色 LED 常亮、绿色继续约 1Hz 闪烁（亮 0.5s / 灭 0.5s），直到视频结束。两颗 LED 并非从头到尾静止常亮。
+
+由此得到两个结论：
+
+- 复位向量和 `SystemInit()` 已执行，CPU 已进入 INAV 应用代码并能持续运行；run#18 的「pre-main 死等」已被修复。
+- 诊断版用 PC14/PC15 同时异或翻转，但板上两颗状态灯颜色/有效电平和后续 INAV LED 复用不同，闪烁次数不能可靠对应 1/2/3/4/5 阶段码；继续靠数灯只会误导。run#22 已移除该诊断，恢复正式启动。
+
+run#21 仅为定位用途，产物已停用；它的校验数据保留在 5.1：两个变体各 393/393 通过，FLASH1 442516 B / 496 KB（87.13%），映像 458900 B，`SP=0x20020000`、`Reset=0x08059CA1`。
 
 **首次上电要确认的**
 
