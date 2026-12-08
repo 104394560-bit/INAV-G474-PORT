@@ -18,6 +18,7 @@
 
 #include "platform.h"
 
+#include "common/utils.h"
 #include "drivers/nvic.h"
 #include "drivers/dma.h"
 #include "drivers/rcc.h"
@@ -111,7 +112,8 @@ void dmaSetHandler(DMA_t dma, dmaCallbackHandlerFuncPtr callback,
     dmaEnableClock(dma);
     dma->irqHandlerCallback = callback;
     dma->userParam = userParam;
-    nvic_irq_enable(dma->irqNumber, priority, 0);
+    HAL_NVIC_SetPriority(dma->irqNumber, priority, 0);
+    HAL_NVIC_EnableIRQ(dma->irqNumber);
 }
 
 void dmaCleanInterrupts(DMA_t dma)

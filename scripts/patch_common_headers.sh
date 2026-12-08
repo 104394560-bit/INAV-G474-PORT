@@ -298,6 +298,21 @@ patch_replace(
     "#elif defined(STM32F7) || defined(STM32H7) || defined(STM32G4)\n#include \"vcp_hal/usbd_cdc_interface.h\"",
     "VCP 使用 HAL 版 usbd_cdc_interface",
 )
+# usbVcpInitHardware(): 初始化路径也要走 HAL 版（否则会落到 F4 的 USB_Init 老库）
+patch_replace(
+    "drivers/serial_usb_vcp.c",
+    "#elif defined(STM32F7) || defined(STM32H7)\n    usbGenerateDisconnectPulse();",
+    "#elif defined(STM32F7) || defined(STM32H7) || defined(STM32G4)\n    usbGenerateDisconnectPulse();",
+    "usbVcpInitHardware 走 HAL USBD_Init",
+)
+
+# G4 有独立的 EXTI2_IRQn（与 F7/H7 相同，不像 F4 是 EXTI2_TS）
+patch_replace(
+    "drivers/exti.c",
+    "#if defined(STM32F7) || defined(STM32H7)\n_EXTI_IRQ_HANDLER(EXTI2_IRQHandler);",
+    "#if defined(STM32F7) || defined(STM32H7) || defined(STM32G4)\n_EXTI_IRQ_HANDLER(EXTI2_IRQHandler);",
+    "EXTI2_IRQHandler 支持 G4",
+)
 
 # ------------------------------------------------------------ usbd_conf.h --
 patch_replace(

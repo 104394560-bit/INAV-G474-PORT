@@ -42,6 +42,12 @@ PCD_HandleTypeDef hpcd;
 #define PMA_CDC_OUT_ADDR    0x100
 #define PMA_CDC_CMD_ADDR    0x140
 
+/* G4 的 stm32g4xx_hal_gpio_ex.h 里漏掉了 USB 的 AF 宏（ST 已知问题），
+ * 只定义了其他外设的 AF10。USB FS 在 PA11/PA12 上是 AF10（RM0440 表 12）。 */
+#ifndef GPIO_AF10_USB
+#define GPIO_AF10_USB       ((uint8_t)0x0A)
+#endif
+
 /* ------------------------------------------------------------------------- */
 /* PCD BSP                                                                   */
 /* ------------------------------------------------------------------------- */

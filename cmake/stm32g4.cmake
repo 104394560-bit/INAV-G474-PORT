@@ -109,8 +109,11 @@ function(target_stm32g4xx)
         COMPILE_OPTIONS ${CORTEX_M4F_COMMON_OPTIONS} ${CORTEX_M4F_COMPILE_OPTIONS}
         SYSTEM_INCLUDE_DIRECTORIES ${STM32G4_INCLUDE_DIRS}
         LINK_OPTIONS ${CORTEX_M4F_COMMON_OPTIONS} ${CORTEX_M4F_LINK_OPTIONS}
-        # 不挂 MSC_SOURCES：本板没有 SD 卡，VCP 只做 CDC 复合设备即可。
-        # 同时避免引入 USE_USB_MSC 与 usb_msc_f7xx.c（那是 OTG 专有实现）。
+        # 不启用 USB 大容量存储（MSC）：本板没有 SD 卡，VCP 只做 CDC 设备。
+        # INAV 只要 target.h 里有 USE_FLASHFS/USE_SDCARD 就会自动加 MSC 与
+        # USE_USB_MSC，而 MSC 需要额外的 PMA 端点与 usb_msc_f7xx.c（OTG 专用），
+        # 所以这里显式 DISABLE_MSC。黑匣子写 SPI Flash 不受影响。
+        DISABLE_MSC
         VCP_SOURCES ${STM32G4_USB_SRC} ${STM32G4_VCP_SRC}
         VCP_INCLUDE_DIRECTORIES ${STM32G4_USB_INCLUDE_DIRS} ${STM32G4_VCP_DIR}
         OPENOCD_TARGET stm32g4x

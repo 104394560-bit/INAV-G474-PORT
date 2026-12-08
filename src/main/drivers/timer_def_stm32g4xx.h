@@ -28,10 +28,22 @@
 #define DEF_TIM_AF__D(af_n, tim_n)    GPIO_AF ## af_n ## _TIM ## tim_n
 
 /* ---------------------------------------------------------------------------
- * Timer -> DMA 映射（暂缺，全部 DMA_NONE）
+ * Timer -> DMA 映射（DSHOT 必需）
+ *
+ * D(DMAx, channel, dmamux_request)。G4 的 DMAMUX 允许任意 channel 接任意请求，
+ * 所以这里按"固定分配、互不冲突"来选通道（请求号用 HAL 的 DMA_REQUEST_* 宏）：
+ *
+ *   DMA1_Ch1  ADC1                （电池电压/电流，见 adc_stm32g4xx.c）
+ *   DMA1_Ch2  TIM3_CH3  -> 电机 1 (PB0)
+ *   DMA1_Ch3  TIM3_CH4  -> 电机 2 (PB1)
+ *   DMA1_Ch4  TIM4_CH1  -> 电机 3 (PB6)
+ *   DMA1_Ch5  TIM1_CH1  -> 电机 4 (PC13, 互补通道 CH1N 共用 CH1 的 DMA 请求)
+ *
+ * 其余通道仍为 NONE：本板没有 PWM 输入捕获，也没有 DSHOT_DMAR 的需求，
+ * 保留 NONE 可以避免和串口/SPI 将来启用 DMA 时抢通道。
  * ------------------------------------------------------------------------ */
 
-#define DEF_TIM_DMA__BTCH_TIM1_CH1           NONE
+#define DEF_TIM_DMA__BTCH_TIM1_CH1           D(1, 5, DMA_REQUEST_TIM1_CH1)
 #define DEF_TIM_DMA__BTCH_TIM1_CH2           NONE
 #define DEF_TIM_DMA__BTCH_TIM1_CH3           NONE
 #define DEF_TIM_DMA__BTCH_TIM1_CH4           NONE
@@ -41,9 +53,9 @@
 #define DEF_TIM_DMA__BTCH_TIM2_CH4           NONE
 #define DEF_TIM_DMA__BTCH_TIM3_CH1           NONE
 #define DEF_TIM_DMA__BTCH_TIM3_CH2           NONE
-#define DEF_TIM_DMA__BTCH_TIM3_CH3           NONE
-#define DEF_TIM_DMA__BTCH_TIM3_CH4           NONE
-#define DEF_TIM_DMA__BTCH_TIM4_CH1           NONE
+#define DEF_TIM_DMA__BTCH_TIM3_CH3           D(1, 2, DMA_REQUEST_TIM3_CH3)
+#define DEF_TIM_DMA__BTCH_TIM3_CH4           D(1, 3, DMA_REQUEST_TIM3_CH4)
+#define DEF_TIM_DMA__BTCH_TIM4_CH1           D(1, 4, DMA_REQUEST_TIM4_CH1)
 #define DEF_TIM_DMA__BTCH_TIM4_CH2           NONE
 #define DEF_TIM_DMA__BTCH_TIM4_CH3           NONE
 #define DEF_TIM_DMA__BTCH_TIM4_CH4           NONE
