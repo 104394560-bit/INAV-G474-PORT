@@ -107,7 +107,11 @@ function(target_stm32g4xx)
     target_stm32(
         SOURCES ${STM32G4_HAL_SRC} ${STM32G4_SRC}
         COMPILE_OPTIONS ${CORTEX_M4F_COMMON_OPTIONS} ${CORTEX_M4F_COMPILE_OPTIONS}
-        SYSTEM_INCLUDE_DIRECTORIES ${STM32G4_INCLUDE_DIRS}
+        # INAV 9.1.0 的 target_stm32() 只识别 INCLUDE_DIRECTORIES，
+        # 不识别 10.x 才有的 SYSTEM_INCLUDE_DIRECTORIES；后者会让 settings.rb
+        # 生成器探测头文件时丢掉 G4 CMSIS include 路径（run#15）。
+        # 改用普通 -I 同时兼容 9.1.0 与 10.x。
+        INCLUDE_DIRECTORIES ${STM32G4_INCLUDE_DIRS}
         LINK_OPTIONS ${CORTEX_M4F_COMMON_OPTIONS} ${CORTEX_M4F_LINK_OPTIONS}
         # 不启用 USB 大容量存储（MSC）：本板没有 SD 卡，VCP 只做 CDC 设备。
         # INAV 只要 target.h 里有 USE_FLASHFS/USE_SDCARD 就会自动加 MSC 与
