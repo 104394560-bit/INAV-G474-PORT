@@ -87,24 +87,41 @@ else
     warn "F7 USB Device Library 未找到；USB VCP 需在迭代阶段补齐"
 fi
 
-# startup：找到 G474 的 GCC 启动文件，规范成 cmake 期望的名字
+# startup / linker：优先用 port 自带的 INAV 版本，BF 的只作兜底。
+#
+# 为什么不能直接用 BF 的：
+#   * BF 的 startup 里有 `bl persistentObjectInit`（BF 专有）和
+#     `_sfastram_bss` / `_efastram_bss` 两个符号，INAV 都没有 → run#10 链接
+#     阶段必定 "undefined reference"。
+#   * BF 的 stm32_flash_g474.ld 里 `INCLUDE "stm32_flash_g4_split.ld"`，
+#     而该文件不在 -L 搜索路径里 → run#10 实测报
+#     "cannot open linker script file stm32_flash_g4_split.ld"。
+# port/src/main/startup 与 port/src/main/target/link 下是本工程按 INAV 约定
+# 自写的版本（后面第 4/6 步会整体覆盖到 INAV 树里），这里只是先放兜底。
 mkdir -p "$INAV/src/main/startup"
-STARTUP_SRC="$(find "$BF/src/platform/STM32/startup" -type f -iname '*g474*.s' | head -1 || true)"
-if [ -n "$STARTUP_SRC" ]; then
-    cp "$STARTUP_SRC" "$INAV/src/main/startup/startup_stm32g474xx.s"
-    log "    startup: $(basename "$STARTUP_SRC") -> startup_stm32g474xx.s"
+if [ -f "$PORT/src/main/startup/startup_stm32g474xx.s" ]; then
+    log "    startup: 使用 port 自带 startup_stm32g474xx.s（INAV 版）"
 else
-    warn "未找到 G474 startup .s，需手工提供"
+    STARTUP_SRC="$(find "$BF/src/platform/STM32/startup" -type f -iname '*g474*.s' | head -1 || true)"
+    if [ -n "$STARTUP_SRC" ]; then
+        cp "$STARTUP_SRC" "$INAV/src/main/startup/startup_stm32g474xx.s"
+        warn "    未提供 port 版 startup，临时用 BF 的 $(basename "$STARTUP_SRC")（链接会失败）"
+    else
+        warn "未找到 G474 startup .s，需手工提供"
+    fi
 fi
 
-# linker：找到 G474 的链接脚本，规范成 cmake 期望的名字
 mkdir -p "$INAV/src/main/target/link"
-LINKER_SRC="$(find "$BF/src/platform/STM32/link" -type f \( -iname '*g474*.ld' -o -iname '*g4*.ld' \) | head -1 || true)"
-if [ -n "$LINKER_SRC" ]; then
-    cp "$LINKER_SRC" "$INAV/src/main/target/link/stm32_flash_g474.ld"
-    log "    linker : $(basename "$LINKER_SRC") -> stm32_flash_g474.ld"
+if [ -f "$PORT/src/main/target/link/stm32_flash_g474.ld" ]; then
+    log "    linker : 使用 port 自带 stm32_flash_g474.ld（INAV 版）"
 else
-    warn "未找到 G474 linker .ld，需手工提供"
+    LINKER_SRC="$(find "$BF/src/platform/STM32/link" -type f \( -iname '*g474*.ld' -o -iname '*g4*.ld' \) | head -1 || true)"
+    if [ -n "$LINKER_SRC" ]; then
+        cp "$LINKER_SRC" "$INAV/src/main/target/link/stm32_flash_g474.ld"
+        warn "    未提供 port 版链接脚本，临时用 BF 的 $(basename "$LINKER_SRC")（链接会失败）"
+    else
+        warn "未找到 G474 linker .ld，需手工提供"
+    fi
 fi
 
 # Betaflight 的 STM32G4 HAL 库只有 stm32g4xx_hal_conf_template.h，
