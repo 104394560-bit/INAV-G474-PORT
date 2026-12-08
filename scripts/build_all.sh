@@ -107,6 +107,20 @@ else
     warn "未找到 G474 linker .ld，需手工提供"
 fi
 
+# Betaflight 的 STM32G4 HAL 库只有 stm32g4xx_hal_conf_template.h，
+# 没有实际的 stm32g4xx_hal_conf.h；而 stm32g4xx_hal.h 会无条件 include 它。
+# run#5 中 INAV 的 settings.rb 编译类型探测文件正是缺此头文件而中断，
+# 报 "No types resolved" 并使 ninja 第一步失败。这里由 port 提供裁剪版。
+HAL_CONF_SRC="$PORT/lib/STM32G4/stm32g4xx_hal_conf.h"
+HAL_CONF_DST="$INAV/lib/main/STM32G4/Drivers/STM32G4xx_HAL_Driver/Inc"
+if [ -f "$HAL_CONF_SRC" ]; then
+    mkdir -p "$HAL_CONF_DST"
+    cp "$HAL_CONF_SRC" "$HAL_CONF_DST/stm32g4xx_hal_conf.h"
+    log "    补充 HAL 配置: stm32g4xx_hal_conf.h（来自 port/lib/STM32G4）"
+else
+    die "缺少 $HAL_CONF_SRC —— 请把新版 port 的 lib/STM32G4/ 目录同步到仓库"
+fi
+
 # ------------------------------------------------------- 4. 注入补丁文件 ------
 log "[4/6] 注入移植补丁 ..."
 # cmake 模块
@@ -152,12 +166,24 @@ else
     log "[6/6] 编译两个固件变体 ..."
     # 列出实际生成的 target 名，避免硬编码猜测
     ninja -t targets all 2>/dev/null | grep -i 'BETAFPVG473' | head -30 || true
+    # 重要：编译失败必须让脚本非零退出，否则 Actions 会显示"假绿勾"。
+    # 日志仍由 workflow 的 if: always() 步骤收集并上传，红叉 + 日志两不误。
+    BUILD_FAILED=0
     for TGT in BETAFPVG473_CRSF BETAFPVG473_SBUS; do
         log "    ninja $TGT"
-        ninja -j2 "$TGT" 2>&1 | tee "build-$TGT.log" || warn "$TGT 编译失败（见 build-$TGT.log，属预期内的迭代起点）"
+        if ninja -j2 "$TGT" 2>&1 | tee "build-$TGT.log"; then
+            log "    $TGT 编译成功"
+        else
+            warn "$TGT 编译失败（见 build-$TGT.log，属预期内的迭代起点）"
+            BUILD_FAILED=1
+        fi
     done
     log "产物汇总："
     find . -maxdepth 1 -type f \( -name '*.hex' -o -name '*.bin' \) -printf '    %f  %s bytes\n' 2>/dev/null || true
+    if [ "$BUILD_FAILED" -ne 0 ]; then
+        log "!! 本轮有固件编译失败，脚本非零退出，CI 将显示红叉；build.log 仍会作为 artifact 上传"
+        exit 1
+    fi
 fi
 
 log "完成。源码树: $INAV"

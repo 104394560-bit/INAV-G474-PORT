@@ -33,6 +33,7 @@ on:
       - 'cmake/**'
       - 'target/**'
       - 'src/**'
+      - 'lib/**'          # G4 HAL 配置等库文件改动也触发 CI
 
 jobs:
   build:

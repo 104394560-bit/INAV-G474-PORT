@@ -2,6 +2,8 @@
 
 > **一句话现状**：这是一套**可一键云端编译、可迭代**的移植工程骨架 + 第一批驱动代码，**不是刷上就能飞的成品固件**。两个 `.hex` 只有在云端编译通过并经过硬件验证之后才成立。请务必先读完底部的「风险与边界」。
 
+> **当前迭代（run#5 修复，2026-12-08）**：run#3 的 `#error` 已解决，CMake 配置成功（319 targets）；但 run#5 里 `ninja` 两个固件都在第一步失败——缺少 `stm32g4xx_hal_conf.h`。另外发现 **CI 的绿勾是假的**：脚本用 `|| warn` 吞掉了编译失败、退出码仍为 0。已补齐 HAL 配置、消除宏重定义、并让编译失败真正变红叉。**本次需替换 4 个文件**（见 5.1），重跑后把 `build.log` 发我。
+
 ---
 
 ## 1. 这套东西解决了什么
@@ -96,7 +98,21 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | 通用头文件（platform.h 等） | 🟡 幂等注入 | 找不到锚点会 WARN，需人工确认 |
 | 两个可刷 `.hex` | 🔴 未产出 | 依赖编译通过 + 硬件验证 |
 
-**预期**：第一次 CI 大概率**编译失败**，输出几十条寄存器/类型/API 不匹配的错误。这是正常的、也是设计好的——它把「INAV 通用层 ↔ G4 硬件」的所有差异点一次性列全，我据此逐个补齐。没有这一步，任何"我写完了"都是假话。
+**预期**：编译阶段大概率**报大量寄存器/类型/API 不匹配的错误**。这是正常的、也是设计好的——它把「INAV 通用层 ↔ G4 硬件」的所有差异点一次性列全，我据此逐个补齐。没有这一步，任何"我写完了"都是假话。
+
+### 5.1 云端迭代记录
+
+| 运行 | 结果 | 卡点 | 处理 |
+|---|---|---|---|
+| run#1 / #2 | 未进入编译 | 仓库私有导致克隆/下载失败 | 仓库设为 PUBLIC 后解决 |
+| **run#3** | **配置阶段 FATAL_ERROR** | `get_stm32_target_features()` 在 configure 阶段用 `arm-none-eabi-gcc -E -dD -D<NAME> target.h` 单独预处理 `target.h` 提取 `USE_*` 特性，此时 CMake 的 `COMPILE_DEFINITIONS`（变体宏）尚未生效，于是 `target.h` 里的 `#error "必须定义 G4_RX_VARIANT_*"` 让预处理器返回非零，CMake 报 `error extracting features for stm32 target BETAFPVG473_CRSF` | **已修**：变体判断从 `target.h` 全部移到 `target.c` 的 `targetConfiguration()`；`target.h` 只保留 `#define USE_TARGET_CONFIG`，不再有 `#error`、不再依赖变体宏。`target.c` 增加兜底：只有显式定义 `G4_RX_VARIANT_SBUS` 才走 SBUS，其余按板载 ELRS/CRSF |
+| run#4 | 未回传日志 | 情况未知 | — |
+| **run#5** | **绿勾，但编译实际失败** | ① `src/utils/settings.rb` 编译类型探测文件时，`stm32g4xx_hal.h` 找不到 `stm32g4xx_hal_conf.h`（BF 的 G4 库只有 `..._conf_template.h`）→ `No types resolved` → `ninja` 第一步 `FAILED`；② 命令行同时出现 `-DHSE_VALUE=8000000`（INAV 全局）与 `-DHSE_VALUE=0`（本工程）；③ **`build_all.sh` 用 `\|\| warn` 吞掉 ninja 失败、脚本退出 0，Actions 显示"假绿勾"** | **已修**：① 新增 `lib/STM32G4/stm32g4xx_hal_conf.h`（裁剪版，只启用实际编译的 HAL 模块，时钟常量用 `!defined` 保护避免重定义），由 `build_all.sh` 复制到 G4 HAL `Inc/`；② `cmake/stm32g4.cmake` 去掉 `HSE_VALUE=0`；③ `build_all.sh` 记录失败并在末尾 `exit 1`，CI 变红叉，日志仍由 `if: always()` 步骤上传 |
+| run#6（待跑） | 预期进入 C 源码编译 | 派生驱动 / HAL 接口 / USB / 链接脚本的寄存器级不匹配 | 按新的 `build.log` 逐条修 |
+
+> 已核实：`target_stm32`（`cmake/stm32.cmake:349-350, 367`）确实把 `COMPILE_DEFINITIONS` 传给编译器；run#5 的编译命令行里同时出现了 `-DG4_RX_VARIANT_CRSF` / `-DG4_RX_VARIANT_SBUS`，说明 run#3 的修复生效、两个变体宏在编译期有效，两个 hex 会有真实差异。
+>
+> 关于 run#5 的另外两条 warning：`__FPU_PRESENT` 重定义来自 INAV 通用 `cortex-m4f.cmake`，官方 F4/F7 target 同样存在，无害；`settings.rb` 的 `resolve_types` 之所以抛错，本质是 `fatal error` 让 `test.cpp` 编译中断、没有输出类型诊断，而不是 warning 本身。补齐 `hal_conf.h` 后该步即可通过。
 
 ---
 

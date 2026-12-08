@@ -131,7 +131,10 @@ function(target_stm32g474ce name variant_def)
             ${STM32G4_DEFINITIONS}
             STM32G474xx
             MCU_FLASH_SIZE=512
-            HSE_VALUE=0
+            # 不要在这里定义 HSE_VALUE：INAV 全局已由 STM32_DEFAULT_HSE_MHZ
+            # 注入 -DHSE_VALUE=8000000，重复定义会产生 "HSE_VALUE redefined"
+            # warning（run#5）。本板实际无外部晶振，时钟树走 HSI（见
+            # system_stm32g4xx.c），不依赖 HSE_VALUE 的数值。
             ${variant_def}
         LINKER_SCRIPT stm32_flash_g474
         OPTIMIZATION -O2
