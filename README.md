@@ -94,8 +94,8 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | CMake 构建集成 | ✅ 完成 | `stm32g4.cmake` 已挂进 `include(stm32g4)`，仿 F7/HAL |
 | Target 硬件定义 | ✅ 完成 | 引脚、SPI/I2C/UART、ICM42688P、双接收机变体 |
 | 时钟树 / DMA / Flash 写入 / ADC / USB / IO / Timer | ✅ 编译链接通过 | 144MHz + PLLQ=6(48MHz USB)、DMAMUX、ADC345、HAL PCD USB、12 定时器表 |
-| 固件体积 | ✅ 442756 B / 496 KB（87.17%） | `-Os`；RAM 87232 B / 96 KB（88.74%），CCM 12780 B（栈+fastram） |
-| **两个可刷 `.hex`** | ✅ **已产出**（run#17，9.1.0） | `BETAFPVG473_INAV9.1.0_{ELRS-CRSF,DJI-SBUS}_flat.hex`，各 459140 B 映像（0x08000000–0x08070183），0 地址空洞；另附原版 hex 与 bin |
+| 固件体积 | ✅ 442324 B / 496 KB（87.09%） | `-Os`；RAM 87232 B / 96 KB（88.74%），CCM 12780 B（栈+fastram） |
+| **两个可刷 `.hex`** | ✅ **已产出修复版**（run#20，9.1.0） | 使用 `BETAFPVG473_INAV9.1.0_{ELRS-CRSF,DJI-SBUS}_r20_fixed_flat.hex`，各 458708 B 映像（0x08000000–0x0806FFD3），0 地址空洞。run#17 旧版启动会卡在 SystemInit，已停用 |
 | **硬件实飞验证** | 🔴 未做 | 需要你在试验板上刷机验证（见第 8 节） |
 
 **历史**：run#1–#13 是逐层打通的过程（配置 → 编译 → 链接 → 体积），完整记录见 5.1。当前状态是「**能编出固件**」，不等于「能飞」——后者只能靠上板验证。
@@ -119,7 +119,10 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | **run#14** | **✅ 绿勾：两个 hex 产出** | 上一轮 64128 字节的体积缺口 | `-Os` + 向量表区 16K→8K（FLASH1 488K→496K）。结果：FLASH1 443572 B / 496 KB = **87.3%**，RAM 86896 B / 96 KB = 88.4%，CCM 13308 B。`objcopy --set-start 0x08000000` 生成两个 hex，映像范围 0x08000000–0x080704B3（459956 B），两变体 md5 不同（变体宏生效） |
 | **run#15** | 切到 9.1.0 正式 tag 后，配置通过、生成 settings 失败 | `settings.rb` 编译类型探测文件时 `stm32g4xx.h: No such file or directory`。9.1.0 的 `target_stm32()` 只识别 `INCLUDE_DIRECTORIES`，不识别 10.x 的 `SYSTEM_INCLUDE_DIRECTORIES` | **已修**：`cmake/stm32g4.cmake` 改用 `INCLUDE_DIRECTORIES ${STM32G4_INCLUDE_DIRS}`（同时兼容 9.1.0 与 10.x） |
 | **run#16** | 进入 393 个目标文件编译，只剩 2 个根因 | `USBD_LL_Transmit` / `USBD_LL_PrepareReceive` 的 `size` 参数冲突：9.1.0 配套 USB 库声明为 `uint16_t`，我们按 10.x 写成 `uint32_t` | **已修**：两个回调签名改为 `uint16_t`（HAL_PCD 接口仍接收 `uint32_t`，隐式提升） |
-| **run#17** | **✅ 绿勾：9.1.0 两个 hex 产出** | 上一轮 USB 签名冲突 | 两个变体各 393/393 通过；FLASH1 442756 B / 496 KB（87.17%），RAM 87232 B / 96 KB（88.74%），CCM 12780 B。原 hex 27716 条记录、0 校验和错误、范围 0x08000000–0x08070183（459140 B）、`SP=0x20020000`、`Reset=0x08059D81`。另生成无空洞 `_flat.hex`（28706 条、0 校验错误、与原 hex 逐字节一致）避免 9.1.1 客户端写后校验失败 |
+| **run#17** | **✅ 绿勾：9.1.0 两个 hex 产出** | 上一轮 USB 签名冲突 | 两个变体各 393/393 通过；FLASH1 442756 B / 496 KB（87.17%），RAM 87232 B / 96 KB（88.74%），CCM 12780 B。原 hex 27716 条记录、0 校验和错误、范围 0x08000000–0x08070183（459140 B）、`SP=0x20020000`、`Reset=0x08059D81`。另生成无空洞 `_flat.hex`（28706 条、0 校验错误、与原 hex 逐字节一致）。**该版烧录成功但无 USB，已由 run#18 修复启动死等** |
+| **run#18** | **✅ 绿勾：去掉启动期 HAL tick 依赖** | run#17 烧录成功、重新上电无 COM 口。根因：`SystemInit()` 在 `main()` 前调用 `HAL_RCC_OscConfig()` / `HAL_RCC_ClockConfig()`，依赖 `HAL_GetTick()` 超时，但此时 SysTick 未启动，PLL 等待死循环 | **已修**：改为纯 CMSIS 寄存器配置 HSI16→PLL 144MHz，用本地忙等超时，不再调用 HAL RCC API。后续静态复核又发现并补齐 G4 的 PLL 输出使能位，见 run#20 |
+| **run#19** | **✅ 绿勾：修正 SYSCLK 状态等待** | G4 的 `SWS` 是两位状态码（HSI=01/HSE=10/PLL=11），不能像 RDY 位一样只判断非零，否则可能在尚未切到 PLL 时提前返回 | **已修**：等待函数改为精确比较 `(CFGR & SWS) == SWS_PLL` |
+| **run#20** | **✅ 绿勾：最终启动修复版** | 继续核对 RM0440/CMSIS 发现手写 PLLCFGR 缺少 `PLLQEN` 和 `PLLREN`；缺少它们时 PLL 即使锁定，USB 48MHz 与 SYSCLK 也不会有输出。另补上从 ROM DFU 跳转时先切 HSI、等 SWS、关闭旧 PLL 的安全序列 | **已修**：PLLCFGR 显式设置 `PLLQEN | PLLREN`，并安全重配时钟。两个变体各 393/393 通过；FLASH1 442324 B / 496 KB（87.09%），映像 458708 B，`SP=0x20020000`、`Reset=0x08059BE1`；flat hex 28678 条、0 校验错误、0 空洞 |
 
 > 已核实：`target_stm32`（`cmake/stm32.cmake:349-350, 367`）确实把 `COMPILE_DEFINITIONS` 传给编译器；run#5 的编译命令行里同时出现了 `-DG4_RX_VARIANT_CRSF` / `-DG4_RX_VARIANT_SBUS`，说明 run#3 的修复生效、两个变体宏在编译期有效，两个 hex 会有真实差异。
 >
@@ -150,12 +153,12 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 ## 8. 刷机与首飞（拿到 hex 之后）
 
-> ✅ **9.1.0 正式版已交付（2026-12-08，CI run#17 成功）**：默认构建基准已切到 `9.1.0` tag，与 **INAV Configurator 9.1.1** 完全匹配。两个变体各 442,756 B 代码 / 496 KB（87.17%），RAM 87,232 B / 96 KB（88.74%），CCM 12,780 B / 32 KB。
+> ✅ **9.1.0 修复版已交付（2026-12-08，CI run#20 成功）**：默认构建基准为 `9.1.0` tag，与 **INAV Configurator 9.1.1** 匹配。run#18–#20 修复了启动时钟的 HAL tick 死等、SWS 状态等待和 PLLQ/PLLR 输出使能问题。两个变体各 442,324 B 代码 / 496 KB（87.09%），RAM 87,232 B / 96 KB（88.74%），CCM 12,780 B / 32 KB。
 >
-> - `BETAFPVG473_INAV9.1.0_ELRS-CRSF_flat.hex` ← **优先刷这个**
-> - `BETAFPVG473_INAV9.1.0_DJI-SBUS_flat.hex` ← **优先刷这个**
+> - `BETAFPVG473_INAV9.1.0_ELRS-CRSF_r20_fixed_flat.hex` ← **只刷这个新版**
+> - `BETAFPVG473_INAV9.1.0_DJI-SBUS_r20_fixed_flat.hex` ← **只刷这个新版**
 >
-> `_flat.hex` 已把 8 KB config 区显式填 FF，单段连续、0 地址空洞，避免 9.1.1 客户端写后校验失败（详见 8.1）。也提供原版 `.hex` 与供 CubeProgrammer / `dfu-util` 使用的 `.bin`。校验：27,716 条原始记录、0 校验和错误、`SP=0x20020000`、`Reset=0x08059D81`。
+> 旧的无 `_r20_fixed` 文件来自 run#17，虽然能烧录，但会在 `SystemInit()` 中死等，不枚举 USB，**不要继续使用**。修复版 flat hex 单段连续、0 地址空洞；校验：27,687 条原始记录、0 校验和错误、映像 458,708 B、`SP=0x20020000`、`Reset=0x08059BE1`。也提供原版 `.hex` 与供 CubeProgrammer / `dfu-util` 使用的 `.bin`。
 
 **先备份**：Betaflight 连上后 `diff all` → 存文本，`resource list` 也存一份。刷了 INAV 之后 BF 配置就没了。
 
@@ -163,8 +166,8 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 | 你的接收机 | 刷这个 |
 |---|---|
-| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV9.1.0_ELRS-CRSF_flat.hex` |
-| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV9.1.0_DJI-SBUS_flat.hex` |
+| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV9.1.0_ELRS-CRSF_r20_fixed_flat.hex` |
+| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV9.1.0_DJI-SBUS_r20_fixed_flat.hex` |
 
 两个固件协议都编进去了，区别只在**默认** `serialrx_provider` 与串口用途；刷错也能在 CLI 里改回来。
 
@@ -177,22 +180,21 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 3. **ST-Link / SWD**：GND/3V3/SWDIO/SWCLK → CubeProgrammer 烧 hex，能读回、能救砖（但 INAV 跑起来后 I2C 占 PA13/PA14，见风险点 2）。
 4. **BF 配置器**：`Load Firmware [Local]` 也能烧本地 hex；BF CLI 里输 `bl` 可直接重启进 DFU（INAV CLI 是 `dfu`），比按 BOOT 键可靠。
 
-### 8.1 「烧录失败」排查（2026-12-08 实测，已修正）
+### 8.1 「烧录成功但无 COM 口」排查（run#17 → run#18）
 
-实测日志序列：`读取保护未启用` → `擦除 512 kB 固件 成功` → `烧录中…`（进度条走满）→ 底部 `烧录失败`。
-**DFU 设备连上了、全片擦除成功、数据也写完了**，失败发生在**写入之后的校验 / Leave-DFU 收尾阶段**，不是「设备没连上」、也不是驱动没装。之前按「未连接」排查是误判，已更正。
+**实测现象**：9.1.1 客户端显示烧录成功，重新上电无 COM 口、INAV 连不上；切回 Betaflight 能正常出现 COM 口。说明 DFU、USB 线、驱动和板子供电都正常，问题在 INAV 启动路径。
 
-**首要怀疑（本移植特有的坑）**：`FLASH_CONFIG` 被放在 `0x08002000`（flash 中间），hex 在 `0x08002000–0x08003FFF` 有 **8 KB 地址空洞**（INAV 官方 F7 把 config 放 flash 末尾，hex 是单段连续的）。老版 INAV Configurator 9.1.1 把 Intel HEX 转 DfuSe 映像时若按「连续段」拼接，`0x08004000` 起的代码段会被错位写入，读回校验对不上 → 进度条走完才报 `烧录失败`。
+**已确认根因（run#18–#20 已修）**：`target/system_stm32g4xx.c` 的 `SystemInit()` 在 `main()` 之前调用 `HAL_RCC_OscConfig()` 和 `HAL_RCC_ClockConfig()`。这两个 HAL API 使用 `HAL_GetTick()` 做超时判断，但启动阶段 SysTick 尚未启动，tick 不递增；配置 PLL 时会进入死等。结果是固件已经写入 Flash，但 CPU 永远走不到 `main()` 和 USB 初始化。后续复核还发现手写 PLL 配置必须设置 G4 专有的 `PLLQEN` / `PLLREN` 输出使能位，并精确等待 SWS=PLL。
 
-对应产物：`deliver/*_flat.hex` —— 把 8 KB config 区显式填 `0xFF`，使 hex 从 `0x08000000` 到 `0x080704B3` **单段连续、0 空洞**，与原 hex 逐字节一致（27,767 → 28,757 条记录，0 校验和错误）。**优先换 flat hex 重烧**。
+**修复**：`SystemInit()` 已改成纯 CMSIS 寄存器实现，用本地忙等超时完成 HSI16 → PLL 144MHz（PLLQ=6 → USB 48MHz），设置 `PLLQEN | PLLREN`，不再依赖 HAL tick。请只刷带 `_r20_fixed` 的文件。
 
-按序排除：
+**如果 run#18 仍无 COM 口，按顺序判断**：
 
-1. **换 STM32CubeProgrammer 烧（最可靠）**：ST 官方工具原生支持 G474 的 2 KB 页 / 双 Bank；USB DFU → `Open File` 选 `.hex` / `.bin` → 勾 `Verify` → `Download`，结果明确，绕开配置器的收尾逻辑。
-2. **先确认是不是「假失败」**：进度条走完才失败，很多时候是 Leave-DFU / 重启时设备断开被误判。拔 USB 重新上电，看设备管理器有没有 COM 口；用 CubeProgrammer 读 `0x08000000` 前 8 字节应为 `00 00 02 20 9D BC 05 08`（SP=`0x20020000`、Reset=`0x0805BC9D`）。
-3. **版本不匹配**：9.1.1 配置器 + 10.0.0 固件大版本不一致（见上方版本实情）。刷完后若连不上，先换 `inav-configurator 10.0.0-rc1` 再试；或改用 9.1.0 tag 重编的固件。
-4. **其它（只有走不到「擦除成功」时才需要）**：Zadig 装 WinUSB、按住 BOOT 上电、打开「无重启模式」、刷写时断开 O4/GPS/外置 SBUS（AN2606：G47x ROM bootloader ID `0xD5` 会依次扫 USART1/2/3 → I2C → SPI → USB，串口有数据会抢占）、换数据线 / 后置 USB2.0 口。
-5. **不会变砖**：ROM bootloader 固化在芯片里擦不掉；即使整片擦除后 USB VCP 不枚举，按住 BOOT 仍能回来。备用通路：ST-Link/SWD，或 UART1 + BOOT0 拉高走 CubeProgrammer 的 UART bootloader。
+1. 用 CubeProgrammer 连接 DFU，读 `0x08000000` 前 8 字节，应为 `E1 9B 05 08 00 00 02 20`（Reset=`0x08059BE1`、SP=`0x20020000`）。不一致说明写入的不是 run#20。
+2. 若有 ST-Link，在 I2C 尚未占用 PA13/PA14 时暂停执行，检查 PC 是否停在 `SystemInit`；run#18 的 PC 应能进入 `main`。
+3. 检查 USB 是否只接了 5V 没接 D+/D-；Betaflight 能枚举说明这一项通常没问题。
+4. 若 ST-Link 显示已经跑到 `main` 仍无 USB，下一轮重点查 PA11/PA12 AF10、USB 时钟与 PMA 配置，不要再怀疑 DFU 写入。
+5. ROM bootloader 擦不掉，不会真变砖；按住 BOOT 仍能回 DFU。
 
 **刷完后**：用 **INAV Configurator 9.1.1** 连接；`version` 第一行应是 `INAV 9.1.0 ... BETAFPVG473`。
 
