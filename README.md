@@ -94,9 +94,9 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | CMake 构建集成 | ✅ 完成 | `stm32g4.cmake` 已挂进 `include(stm32g4)`，仿 F7/HAL |
 | Target 硬件定义 | ✅ 完成 | 引脚、SPI/I2C/UART、ICM42688P、双接收机变体 |
 | 时钟树 / DMA / Flash 写入 / ADC / USB / IO / Timer | ✅ 编译链接通过 | 144MHz + PLLQ=6(48MHz USB)、DMAMUX、ADC345、HAL PCD USB、12 定时器表 |
-| 固件体积 | ✅ 443572 B / 496 KB（87.3%） | `-Os`；RAM 86896 B / 96 KB（88.4%），CCM 13308 B（栈+fastram） |
-| **两个可刷 `.hex`** | ✅ **已产出**（run#14） | `inav_10.0.0_BETAFPVG473_CRSF.hex` / `_SBUS.hex`，各 459956 B 映像（0x08000000–0x080704B3） |
-| **硬件实飞验证** | 🔴 未做 | 需要你在试验板上刷机验证（见第 9 节） |
+| 固件体积 | ✅ 442756 B / 496 KB（87.17%） | `-Os`；RAM 87232 B / 96 KB（88.74%），CCM 12780 B（栈+fastram） |
+| **两个可刷 `.hex`** | ✅ **已产出**（run#17，9.1.0） | `BETAFPVG473_INAV9.1.0_{ELRS-CRSF,DJI-SBUS}_flat.hex`，各 459140 B 映像（0x08000000–0x08070183），0 地址空洞；另附原版 hex 与 bin |
+| **硬件实飞验证** | 🔴 未做 | 需要你在试验板上刷机验证（见第 8 节） |
 
 **历史**：run#1–#13 是逐层打通的过程（配置 → 编译 → 链接 → 体积），完整记录见 5.1。当前状态是「**能编出固件**」，不等于「能飞」——后者只能靠上板验证。
 
@@ -117,6 +117,9 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | **run#12** | 编译期 12 个错误，全部同一个根因 | `rcc.h:33: 'RCC_AHB1ENR_GPIOAEN' undeclared; did you mean 'RCC_AHB2ENR_GPIOAEN'` —— 我把 G4 的 `ioPortDefs[]` 直接并进了 F7 分支，而 **G4 的 GPIO 时钟挂在 AHB2**，AHB1 的 bit0..5 是 DMA1/DMA2/DMAMUX | **已修**：io.c 单独给 G4 写一段 `ioPortDefs[]`，用 `RCC_AHB2(GPIOx)`；`rcc.c` 里 `RCC_ClockCmd` 早就实现了 `RCC_AHB2 → RCC->AHB2ENR` 分支，所以只需换 tag |
 | **run#13** | **链接通过，只差体积**：`region 'FLASH1' overflowed by 64128 bytes` | `.text` 需要 563840 字节，可用只有 488K。`-O2` 下 G4 HAL + INAV 导航栈装不进 512KB；另外我把向量表区留了 16K（实际只用 480 字节） | **处理**：① `OPTIMIZATION` 改 `-Os`（与 INAV 官方 512KB 目标一致）；② 链接脚本把向量表区压到 8K、config 挪到 `0x08002000`、FLASH1 增到 496K（多出 8K） |
 | **run#14** | **✅ 绿勾：两个 hex 产出** | 上一轮 64128 字节的体积缺口 | `-Os` + 向量表区 16K→8K（FLASH1 488K→496K）。结果：FLASH1 443572 B / 496 KB = **87.3%**，RAM 86896 B / 96 KB = 88.4%，CCM 13308 B。`objcopy --set-start 0x08000000` 生成两个 hex，映像范围 0x08000000–0x080704B3（459956 B），两变体 md5 不同（变体宏生效） |
+| **run#15** | 切到 9.1.0 正式 tag 后，配置通过、生成 settings 失败 | `settings.rb` 编译类型探测文件时 `stm32g4xx.h: No such file or directory`。9.1.0 的 `target_stm32()` 只识别 `INCLUDE_DIRECTORIES`，不识别 10.x 的 `SYSTEM_INCLUDE_DIRECTORIES` | **已修**：`cmake/stm32g4.cmake` 改用 `INCLUDE_DIRECTORIES ${STM32G4_INCLUDE_DIRS}`（同时兼容 9.1.0 与 10.x） |
+| **run#16** | 进入 393 个目标文件编译，只剩 2 个根因 | `USBD_LL_Transmit` / `USBD_LL_PrepareReceive` 的 `size` 参数冲突：9.1.0 配套 USB 库声明为 `uint16_t`，我们按 10.x 写成 `uint32_t` | **已修**：两个回调签名改为 `uint16_t`（HAL_PCD 接口仍接收 `uint32_t`，隐式提升） |
+| **run#17** | **✅ 绿勾：9.1.0 两个 hex 产出** | 上一轮 USB 签名冲突 | 两个变体各 393/393 通过；FLASH1 442756 B / 496 KB（87.17%），RAM 87232 B / 96 KB（88.74%），CCM 12780 B。原 hex 27716 条记录、0 校验和错误、范围 0x08000000–0x08070183（459140 B）、`SP=0x20020000`、`Reset=0x08059D81`。另生成无空洞 `_flat.hex`（28706 条、0 校验错误、与原 hex 逐字节一致）避免 9.1.1 客户端写后校验失败 |
 
 > 已核实：`target_stm32`（`cmake/stm32.cmake:349-350, 367`）确实把 `COMPILE_DEFINITIONS` 传给编译器；run#5 的编译命令行里同时出现了 `-DG4_RX_VARIANT_CRSF` / `-DG4_RX_VARIANT_SBUS`，说明 run#3 的修复生效、两个变体宏在编译期有效，两个 hex 会有真实差异。
 >
@@ -147,23 +150,30 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 ## 8. 刷机与首飞（拿到 hex 之后）
 
+> ✅ **9.1.0 正式版已交付（2026-12-08，CI run#17 成功）**：默认构建基准已切到 `9.1.0` tag，与 **INAV Configurator 9.1.1** 完全匹配。两个变体各 442,756 B 代码 / 496 KB（87.17%），RAM 87,232 B / 96 KB（88.74%），CCM 12,780 B / 32 KB。
+>
+> - `BETAFPVG473_INAV9.1.0_ELRS-CRSF_flat.hex` ← **优先刷这个**
+> - `BETAFPVG473_INAV9.1.0_DJI-SBUS_flat.hex` ← **优先刷这个**
+>
+> `_flat.hex` 已把 8 KB config 区显式填 FF，单段连续、0 地址空洞，避免 9.1.1 客户端写后校验失败（详见 8.1）。也提供原版 `.hex` 与供 CubeProgrammer / `dfu-util` 使用的 `.bin`。校验：27,716 条原始记录、0 校验和错误、`SP=0x20020000`、`Reset=0x08059D81`。
+
 **先备份**：Betaflight 连上后 `diff all` → 存文本，`resource list` 也存一份。刷了 INAV 之后 BF 配置就没了。
 
 **选哪个 hex**
 
 | 你的接收机 | 刷这个 |
 |---|---|
-| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV10_ELRS-CRSF.hex` |
-| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV10_DJI-SBUS.hex` |
+| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV9.1.0_ELRS-CRSF_flat.hex` |
+| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV9.1.0_DJI-SBUS_flat.hex` |
 
 两个固件协议都编进去了，区别只在**默认** `serialrx_provider` 与串口用途；刷错也能在 CLI 里改回来。
 
 **刷写方式**（按推荐顺序）
 
-> ⚠️ **版本实情（2026-12-08 核实 GitHub API）**：本固件取自 `maintenance-10.x` **开发分支**，版本串是 `10.0.0`。官方目前**没有 INAV 10 正式版**：固件最新正式 release 是 **9.1.0**，配置器最新正式是 **9.1.1**，`10.0.0-rc1 / rc2` 只是预发布（releases 页要勾 “Show unstable releases” 才看得到）。官方 10.0 说明要求 “firmware and Configurator major versions must match”，所以 **9.1.1 配置器 + 10.0.0 固件**即使刷上也可能连不上。两条路：装 `inav-configurator 10.0.0-rc1` 来配 10.x 固件，或把移植切到 **9.1.0 tag 重编**（与 9.1.1 配置器完全匹配）。
+> ⚠️ **版本实情（2026-12-08 核实）**：官方目前**没有 INAV 10 正式版**：固件最新正式 release 是 **9.1.0**，配置器最新正式是 **9.1.1**，`10.0.0-rc1 / rc2` 只是预发布。之前从 `maintenance-10.x` 开发分支编出的 10.0.0 固件与 9.1.1 配置器大版本不匹配，已改为 **9.1.0 正式 tag 重编**；现在请直接用 **INAV Configurator 9.1.1**。
 
 1. **STM32CubeProgrammer + USB DFU（最稳，推荐）**：安装过程会顺带装好 WinUSB 驱动；右上角模式选 `USB`，刷新后应看到 DFU 设备（设备管理器叫 `DFU in FS Mode`）→ Connect → `Open File` 选 `.hex`（或 `.bin`，起始地址 `0x08000000`）→ 勾 `Verify` → `Download`。ST 官方工具原生支持 G474 的 2KB 页 / 双 Bank。
-2. **Zadig + INAV Configurator 10.x**：进 DFU 后用 Zadig（Options → List All Devices → `STM32 BOOTLOADER` → 装 **WinUSB**）；配置器右上角选 DFU、打开 **“无重启模式”**、勾 **“清空所有资料”** → “从本地电脑加载固件” 选 hex → “烧写固件”。
+2. **Zadig + INAV Configurator 9.1.1**：进 DFU 后用 Zadig（Options → List All Devices → `STM32 BOOTLOADER` → 装 **WinUSB**）；配置器右上角选 DFU、打开 **“无重启模式”**、勾 **“清空所有资料”** → “从本地电脑加载固件” 选 **`_flat.hex`** → “烧写固件”。
 3. **ST-Link / SWD**：GND/3V3/SWDIO/SWCLK → CubeProgrammer 烧 hex，能读回、能救砖（但 INAV 跑起来后 I2C 占 PA13/PA14，见风险点 2）。
 4. **BF 配置器**：`Load Firmware [Local]` 也能烧本地 hex；BF CLI 里输 `bl` 可直接重启进 DFU（INAV CLI 是 `dfu`），比按 BOOT 键可靠。
 
@@ -184,13 +194,13 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 4. **其它（只有走不到「擦除成功」时才需要）**：Zadig 装 WinUSB、按住 BOOT 上电、打开「无重启模式」、刷写时断开 O4/GPS/外置 SBUS（AN2606：G47x ROM bootloader ID `0xD5` 会依次扫 USART1/2/3 → I2C → SPI → USB，串口有数据会抢占）、换数据线 / 后置 USB2.0 口。
 5. **不会变砖**：ROM bootloader 固化在芯片里擦不掉；即使整片擦除后 USB VCP 不枚举，按住 BOOT 仍能回来。备用通路：ST-Link/SWD，或 UART1 + BOOT0 拉高走 CubeProgrammer 的 UART bootloader。
 
-**刷完后**：用大版本匹配的配置器连接；`version` 第一行应是 `INAV 10.0.0 ... BETAFPVG473`（若切到 9.1.0 tag 重编则为 9.1.0）。
+**刷完后**：用 **INAV Configurator 9.1.1** 连接；`version` 第一行应是 `INAV 9.1.0 ... BETAFPVG473`。
 
 **首次上电要确认的**
 
 ```
 # INAV CLI
-version                # 第一行应显示 INAV 10.0.0 与 BETAFPVG473
+version                # 第一行应显示 INAV 9.1.0 与 BETAFPVG473
 status                 # 看 MCU 主频/传感器/循环时间
 ```
 
