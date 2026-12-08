@@ -158,11 +158,31 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 两个固件协议都编进去了，区别只在**默认** `serialrx_provider` 与串口用途；刷错也能在 CLI 里改回来。
 
-**刷写方式**（三选一）
+**刷写方式**（按推荐顺序）
 
-1. **Betaflight 直刷**：BF 配置器 → 固件烧写器 → 选 "Load Firmware [Local]" → 选 hex → 烧写（BF 会自动进 DFU）。
-2. **DFU**：短接 BOOT 焊盘/按住 BOOT 上电 → 设备管理器出现 `STM32 BOOTLOADER` → 用 STM32CubeProgrammer 选 hex 烧到 `0x08000000`。
-3. **ST-Link**：SWD 接 GND/3V3/SWDIO/SWCLK → CubeProgrammer 烧 hex（**推荐**，能读回、能救砖）。
+> ⚠️ **配置器版本**：本固件是 INAV 10.0.0。官方 10.0 发布说明明确写着 “firmware and Configurator major versions must match” —— 用 **INAV Configurator 9.1.1** 即使刷成功，之后也会连不上 / 设置读不出来。**请换 INAV Configurator 10.x**。DFU 烧录器本身不校验固件内容，所以 9.x 也能把 hex 写进去，但刷完必须换。
+
+1. **STM32CubeProgrammer + USB DFU（最稳，推荐）**：安装过程会顺带装好 WinUSB 驱动；右上角模式选 `USB`，刷新后应看到 DFU 设备（设备管理器叫 `DFU in FS Mode`）→ Connect → `Open File` 选 `.hex`（或 `.bin`，起始地址 `0x08000000`）→ 勾 `Verify` → `Download`。ST 官方工具原生支持 G474 的 2KB 页 / 双 Bank。
+2. **Zadig + INAV Configurator 10.x**：进 DFU 后用 Zadig（Options → List All Devices → `STM32 BOOTLOADER` → 装 **WinUSB**）；配置器右上角选 DFU、打开 **“无重启模式”**、勾 **“清空所有资料”** → “从本地电脑加载固件” 选 hex → “烧写固件”。
+3. **ST-Link / SWD**：GND/3V3/SWDIO/SWCLK → CubeProgrammer 烧 hex，能读回、能救砖（但 INAV 跑起来后 I2C 占 PA13/PA14，见风险点 2）。
+4. **BF 配置器**：`Load Firmware [Local]` 也能烧本地 hex；BF CLI 里输 `bl` 可直接重启进 DFU（INAV CLI 是 `dfu`），比按 BOOT 键可靠。
+
+### 8.1 「烧录失败」排查（2026-12-08 实测现象）
+
+现象：右上角仍是“连接”按钮、日志只有“关闭 USB 设备成功”、底部蓝条“烧录失败”、右下角配置器版本 **9.1.1**。这表示 **配置器没有打开 DFU 设备**，属于 PC 侧驱动 / 进 DFU 方式问题，与固件内容无关。hex 已逐条校验：27,767 条 Intel HEX 记录、0 个校验和错误、`SP=0x20020000`、`Reset=0x0805BC9D`、config 区 `0x08002000–0x08003FFF` 全 FF。
+
+按序检查：
+
+1. **是否真进了 DFU**：拔 USB → 按住 BOOT 键 / 短接 BOOT 焊盘 → 插 USB → 松开。设备管理器应出现 `STM32 BOOTLOADER` 或 `DFU in FS Mode`；没有就是没进 DFU。
+2. **WinUSB 驱动**：Windows 下 DFU 设备默认没有可用驱动。装 STM32CubeProgrammer（安装时装驱动），或 Zadig / ImpulseRC Driver Fixer 把 `STM32 BOOTLOADER` 换成 WinUSB。
+3. **刷写时拔掉所有外设**：AN2606 中 G47x 的 ROM bootloader（ID `0xD5`）会依次扫 USART1/2/3、I2C2/3/4、SPI1/2、USB；串口上有数据可能提前把 bootloader 抢走，导致 USB DFU 不枚举（ST 社区有 G474VET6 完全相同的案例）。只留 USB，断开 O4、GPS、外置 SBUS 接收机，最好也拔电池。
+4. **打开“无重启模式”**：手动进 DFU 时配置器不该再发重启序列。
+5. **USB 线 / 口**：必须是数据线，换主板后置 USB2.0 口。
+6. **不用担心变砖**：ROM bootloader 固化在芯片里、擦不掉；即使整片擦除后 USB VCP 不枚举，按住 BOOT 仍能回来。
+
+**备用通路**：若 USB DFU 在这块无晶振板上始终不枚举，改走 ST-Link/SWD，或 USB-TTL 接 UART1 + BOOT0 拉高、用 CubeProgrammer 的 UART bootloader 模式烧写。
+
+**刷完后**：换 INAV Configurator 10.x 再连接；`version` 第一行应是 `INAV 10.0.0 ... BETAFPVG473`。
 
 **首次上电要确认的**
 
