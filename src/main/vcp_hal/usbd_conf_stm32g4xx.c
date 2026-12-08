@@ -248,14 +248,18 @@ USBD_StatusTypeDef USBD_LL_SetUSBAddress(USBD_HandleTypeDef *pdev, uint8_t dev_a
     return USBD_OK;
 }
 
-USBD_StatusTypeDef USBD_LL_Transmit(USBD_HandleTypeDef *pdev, uint8_t ep_addr, uint8_t *pbuf, uint32_t size)
+/* INAV 9.1.0 配套的 STM32_USB_Device_Library 把这两个回调的长度参数
+ * 声明为 uint16_t（10.x 为 uint32_t）。9.1.0 下用 uint32_t 会与
+ * usbd_core.h 的声明冲突（run#16）；HAL_PCD 接口仍接受 uint32_t，
+ * 这里做隐式提升即可。 */
+USBD_StatusTypeDef USBD_LL_Transmit(USBD_HandleTypeDef *pdev, uint8_t ep_addr, uint8_t *pbuf, uint16_t size)
 {
     pdev->ep_in[ep_addr & 0x7F].total_length = size;
     HAL_PCD_EP_Transmit(pdev->pData, ep_addr, pbuf, size);
     return USBD_OK;
 }
 
-USBD_StatusTypeDef USBD_LL_PrepareReceive(USBD_HandleTypeDef *pdev, uint8_t ep_addr, uint8_t *pbuf, uint32_t size)
+USBD_StatusTypeDef USBD_LL_PrepareReceive(USBD_HandleTypeDef *pdev, uint8_t ep_addr, uint8_t *pbuf, uint16_t size)
 {
     HAL_PCD_EP_Receive(pdev->pData, ep_addr, pbuf, size);
     return USBD_OK;
