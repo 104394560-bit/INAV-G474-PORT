@@ -18,7 +18,7 @@ warn() { echo "!!  $*" >&2; }
 die()  { echo "XX  $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------- 参数解析 --
-WORK=""; PORT=""; INAV_REF="maintenance-10.x"; BF_REF="master"; SKIP_BUILD="false"
+WORK=""; PORT=""; INAV_REF="9.1.0"; BF_REF="master"; SKIP_BUILD="false"
 while [ $# -gt 0 ]; do
     case "$1" in
         --work)       WORK="$2";       shift 2;;

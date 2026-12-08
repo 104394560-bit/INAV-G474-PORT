@@ -16,7 +16,7 @@ on:
       inav_ref:
         description: 'INAV 分支/标签'
         required: true
-        default: 'maintenance-10.x'
+        default: '9.1.0'
       bf_ref:
         description: 'Betaflight 分支/标签（G4 底层库来源）'
         required: true
@@ -64,7 +64,7 @@ jobs:
           bash portrepo/scripts/build_all.sh \
             --work "$GITHUB_WORKSPACE/work" \
             --port "$GITHUB_WORKSPACE/portrepo" \
-            --inav-ref "${{ github.event.inputs.inav_ref || 'maintenance-10.x' }}" \
+            --inav-ref "${{ github.event.inputs.inav_ref || '9.1.0' }}" \
             --bf-ref   "${{ github.event.inputs.bf_ref   || 'master' }}" \
             --skip-build "${{ github.event.inputs.skip_build || 'false' }}" \
             2>&1 | tee "$GITHUB_WORKSPACE/build.log"
