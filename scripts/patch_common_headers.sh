@@ -453,9 +453,35 @@ patch_replace(
 )
 
 # ---------------------------------------------------------- fc/fc_init.c -----
-# run#22：移除 run#21 的启动 LED 诊断补丁，恢复 INAV 原生 init()。
-# 诊断视频已经证明 CPU 能进入应用并持续运行；保留长时间闪烁只会拖慢启动
-# 并干扰用户对正常状态灯的判读。USB 问题改由 HSI48/CRS/CLK48SEL 修复。
+# run#23 USB 早期初始化诊断：INAV 原生流程要等到 EEPROM、I2C 和 LED
+# 初始化之后才调用 usbVcpInitHardware()。r22 无 COM 时无法判断是 USB
+# 本身失败，还是之前某个外设初始化卡住。因此把 USB 初始化前移到
+# IOInitGlobal() 之后、initEEPROM() 之前，并删除原位置调用。
+# 若 r23 能枚举 COM，说明 USB 已工作，后续初始化仍有问题；若仍无 COM，
+# 则问题被隔离到 systemInit/IOInitGlobal/USB 初始化路径。
+patch_replace(
+    "fc/fc_init.c",
+    "    // initialize IO (needed for all IO operations)\n"
+    "    IOInitGlobal();\n",
+    "    // initialize IO (needed for all IO operations)\n"
+    "    IOInitGlobal();\n\n"
+    "#ifdef USE_VCP\n"
+    "    /* run#23 diagnostic: enumerate USB before EEPROM/I2C init */\n"
+    "    usbVcpInitHardware();\n"
+    "#endif\n",
+    "USB 初始化前移到 IOInitGlobal 之后",
+)
+patch_replace(
+    "fc/fc_init.c",
+    "#ifdef USE_VCP\n"
+    "    // Early initialize USB hardware\n"
+    "    usbVcpInitHardware();\n"
+    "#endif\n\n"
+    "    timerInit();",
+    "    /* run#23: USB hardware was initialized before EEPROM */\n"
+    "    timerInit();",
+    "删除原位置 USB 初始化，避免重复初始化",
+)
 
 # ---------------------------------------------------------------- 自查 ------
 # G4 引脚表是否已就位（由 build_all.sh 从 port/src/main/drivers 复制）
