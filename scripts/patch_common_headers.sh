@@ -452,6 +452,39 @@ patch_replace(
     "DSHOT burst DMA 初始化去掉 G4 不存在的 FIFO 字段",
 )
 
+# ---------------------------------------------------------- fc/fc_init.c -----
+# run#21 启动诊断：用 LED 闪烁次数定位卡点。
+patch_replace(
+    "fc/fc_init.c",
+    "void init(void)\n{",
+    "#if defined(STM32G4)\n"
+    "extern void g4BootDiag(unsigned code);\n"
+    "#endif\n\n"
+    "void init(void)\n{\n"
+    "#if defined(STM32G4)\n"
+    "    g4BootDiag(3);\n"
+    "#endif",
+    "启动诊断：INAV init 入口（3 次）",
+)
+patch_replace(
+    "fc/fc_init.c",
+    "#ifdef USE_VCP\n"
+    "    // Early initialize USB hardware\n"
+    "    usbVcpInitHardware();\n"
+    "#endif",
+    "#ifdef USE_VCP\n"
+    "#if defined(STM32G4)\n"
+    "    g4BootDiag(4);\n"
+    "#endif\n"
+    "    // Early initialize USB hardware\n"
+    "    usbVcpInitHardware();\n"
+    "#if defined(STM32G4)\n"
+    "    g4BootDiag(5);\n"
+    "#endif\n"
+    "#endif",
+    "启动诊断：USB 前（4 次）/后（5 次）",
+)
+
 # ---------------------------------------------------------------- 自查 ------
 # G4 引脚表是否已就位（由 build_all.sh 从 port/src/main/drivers 复制）
 td = os.path.join(src, "drivers", "timer_def_stm32g4xx.h")

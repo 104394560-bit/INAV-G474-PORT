@@ -30,6 +30,30 @@ const uint8_t APBPrescTable[8]  = { 0, 0, 0, 0, 1, 2, 3, 4 };
 #define PLL_R   2U
 #define CLOCK_TIMEOUT  1000000U
 
+/* run#21 启动诊断：PC14/PC15 两颗 LED 反向闪烁，code 次。
+ * 1=Reset/SystemInit 入口；2=144MHz 时钟完成；3=INAV init 入口；
+ * 4=即将初始化 USB；5=USB 初始化已返回。 */
+void g4BootDiag(unsigned code)
+{
+    const uint32_t mask = (1U << 14) | (1U << 15);
+    RCC->AHB2ENR |= RCC_AHB2ENR_GPIOCEN;
+    (void)RCC->AHB2ENR;
+    GPIOC->MODER = (GPIOC->MODER & ~(3U << 28) & ~(3U << 30))
+                 | (1U << 28) | (1U << 30);
+    GPIOC->OTYPER &= ~mask;
+    GPIOC->OSPEEDR |= (3U << 28) | (3U << 30);
+    GPIOC->PUPDR &= ~(3U << 28) & ~(3U << 30);
+
+    for (unsigned n = 0; n < code * 2U; n++) {
+        GPIOC->ODR ^= mask;
+        volatile uint32_t d = SystemCoreClock / 1000000U * 80000U;
+        while (d-- != 0U) { __NOP(); }
+    }
+    GPIOC->ODR &= ~mask;
+    volatile uint32_t pause = SystemCoreClock / 1000000U * 250000U;
+    while (pause-- != 0U) { __NOP(); }
+}
+
 static uint32_t clockWaitReady(volatile uint32_t *reg, uint32_t mask)
 {
     uint32_t timeout = CLOCK_TIMEOUT;
@@ -53,6 +77,7 @@ static uint32_t clockWaitSysclk(uint32_t status)
 
 void SystemInit(void)
 {
+    g4BootDiag(1);
 #if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
     SCB->CPACR |= ((3UL << (10 * 2)) | (3UL << (11 * 2)));
 #endif
@@ -115,4 +140,5 @@ void SystemInit(void)
 
     SystemCoreClock = 144000000U;
     SCB->VTOR = (uint32_t)&isr_vector_table_base;
+    g4BootDiag(2);
 }
