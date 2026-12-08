@@ -39,6 +39,18 @@ static uint32_t clockWaitReady(volatile uint32_t *reg, uint32_t mask)
     return ((*reg & mask) != 0U) ? 1U : 0U;
 }
 
+/* SWS 是两位状态码，不能像 RDY 那样只判断“非零”：HSI=01、HSE=10、
+ * PLL=11。必须等两位都等于 PLL，才算真正切换完成。 */
+static uint32_t clockWaitSysclkPll(void)
+{
+    uint32_t timeout = CLOCK_TIMEOUT;
+    while (((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) &&
+           (timeout-- != 0U)) {
+        __NOP();
+    }
+    return ((RCC->CFGR & RCC_CFGR_SWS) == RCC_CFGR_SWS_PLL) ? 1U : 0U;
+}
+
 void SystemInit(void)
 {
 #if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
@@ -76,7 +88,7 @@ void SystemInit(void)
               | RCC_CFGR_HPRE_DIV1
               | RCC_CFGR_PPRE1_DIV1
               | RCC_CFGR_PPRE2_DIV1;
-    if (!clockWaitReady(&RCC->CFGR, RCC_CFGR_SWS_PLL)) {
+    if (!clockWaitSysclkPll()) {
         while (1) { }
     }
 
