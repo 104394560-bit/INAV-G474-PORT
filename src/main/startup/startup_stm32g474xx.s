@@ -253,9 +253,9 @@ g_pfnVectors:
 	.word	TIM20_TRG_COM_IRQHandler
 	.word	TIM20_CC_IRQHandler
 	.word	FPU_IRQHandler
+	.word	SPI4_IRQHandler
 	.word	I2C4_EV_IRQHandler
 	.word	I2C4_ER_IRQHandler
-	.word	SPI4_IRQHandler
 	.word	0
 	.word	FDCAN2_IT0_IRQHandler
 	.word	FDCAN2_IT1_IRQHandler
