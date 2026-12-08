@@ -93,12 +93,12 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | 云端编译流水线（CI/Docker/脚本） | ✅ 完成 | 能自动拉源码、同步 G4 库、注入、触发编译、上传日志/hex |
 | CMake 构建集成 | ✅ 完成 | `stm32g4.cmake` 已挂进 `include(stm32g4)`，仿 F7/HAL |
 | Target 硬件定义 | ✅ 完成 | 引脚、SPI/I2C/UART、ICM42688P、双接收机变体 |
-| 时钟树 / DMA / Flash 写入 | 🟡 手写初稿 | 寄存器宏名需按 `build.log` 校准 |
-| ADC / UART / Timer / USB / IO 定义 | 🟠 派生骨架 | 由脚本从 F7 机械替换生成，寄存器级不兼容，**必然报错** |
-| 通用头文件（platform.h 等） | 🟡 幂等注入 | 找不到锚点会 WARN，需人工确认 |
-| 两个可刷 `.hex` | 🔴 未产出 | 依赖编译通过 + 硬件验证 |
+| 时钟树 / DMA / Flash 写入 / ADC / USB / IO / Timer | ✅ 编译链接通过 | 144MHz + PLLQ=6(48MHz USB)、DMAMUX、ADC345、HAL PCD USB、12 定时器表 |
+| 固件体积 | ✅ 443572 B / 496 KB（87.3%） | `-Os`；RAM 86896 B / 96 KB（88.4%），CCM 13308 B（栈+fastram） |
+| **两个可刷 `.hex`** | ✅ **已产出**（run#14） | `inav_10.0.0_BETAFPVG473_CRSF.hex` / `_SBUS.hex`，各 459956 B 映像（0x08000000–0x080704B3） |
+| **硬件实飞验证** | 🔴 未做 | 需要你在试验板上刷机验证（见第 9 节） |
 
-**预期**：编译阶段大概率**报大量寄存器/类型/API 不匹配的错误**。这是正常的、也是设计好的——它把「INAV 通用层 ↔ G4 硬件」的所有差异点一次性列全，我据此逐个补齐。没有这一步，任何"我写完了"都是假话。
+**历史**：run#1–#13 是逐层打通的过程（配置 → 编译 → 链接 → 体积），完整记录见 5.1。当前状态是「**能编出固件**」，不等于「能飞」——后者只能靠上板验证。
 
 ### 5.1 云端迭代记录
 
@@ -113,7 +113,10 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | **run#8** | **431 个错误**（`timer_impl_hal.c` 98、`adc_stm32g4xx.c` 94、`bus_spi_hal_ll.c` 70、`usbd_conf_stm32g4xx.c` 32 …） | 5 个根因：① G4 的 LL 头不被 `stm32g4xx_hal.h` 自动包含 → `LL_DMA_*`/`LL_TIM_*`/`LL_SPI_*` 全未声明；② G4 的 DMA 是 channel+DMAMUX，没有 stream/FIFO/burst 字段；③ ADC 是 ADC345 架构（`ADC_CLOCK_SYNC_PCLK_DIV4`、需 `HAL_ADCEx_Calibration_Start`）；④ USB 是 FS Device（HAL PCD），不是 OTG；⑤ G4 没有 `RCC_APB2ENR_ADC1EN` 之类的 F7 宏 | **已修**：`stm32g4xx_hal_conf.h` 在 `USE_FULL_LL_DRIVER` 下手动 include 11 个 LL 头；`dma.h` 加 `LL_DMA_STREAM_x → LL_DMA_CHANNEL_x` 兼容宏（不改上游 `timer_impl_hal.c`）；重写 `adc_stm32g4xx.c` / `usbd_conf_stm32g4xx.c` / `rcc.c` / `timer_stm32g4xx.c`；`timer_def_stm32g4xx.h` 误用 `TIM8_CH4` 改为 `TIM1_CH1N`（PC13 只有互补通道） |
 | **run#9** | **只剩 1 个根因**（`[549/551]`，逼近链接） | `usbd_conf_stm32g4xx.c:64: 'GPIO_AF10_USB' undeclared` —— G4 的 `stm32g4xx_hal_gpio_ex.h` 里没有该宏（F7 有） | **已修**：文件内 `#ifndef GPIO_AF10_USB / #define 0x0A` 兜底；同时预修 4 个会导致链接失败的点：`cmake/stm32g4.cmake` 加 `DISABLE_MSC`（`USE_FLASHFS` 会让 INAV 自动挂 MSC，而 G4 无 `usb_msc_*`）、`dma_stm32g4xx.c` 改用 `HAL_NVIC_*`、`serial_usb_vcp.c` 的 `usbVcpInitHardware` 走 `USBD_Init`、`exti.c` 补 `EXTI2_IRQHandler` |
 | **run#10** | **547/547 个目标文件全部编译通过，卡在链接** | `ld: cannot open linker script file stm32_flash_g4_split.ld` —— 用的是 BF 的 `stm32_flash_g474.ld`，里面 `INCLUDE "stm32_flash_g4_split.ld"`，而 BF 的 split 脚本没被搬过来；另外 BF 的 startup 里有 `bl persistentObjectInit` 与 `_sfastram_bss`/`_efastram_bss`（INAV 无此符号），就算脚本能打开也会接着报 undefined reference | **已修**：自写 `src/main/target/link/stm32_flash_g474.ld`（G474 存储组织：16K 向量表 / 8K config / 488K 固件 / 96K SRAM / 32K CCM，提供 `__config_start`、`_estack`、`__fastram_bss_*` 等 INAV 需要的符号，去掉 G4 没有的 ITCM）；自写 `src/main/startup/startup_stm32g474xx.s`（删 `persistentObjectInit`、fastram 符号改名、恢复 `bl __libc_init_array`）；`build_all.sh` 改为 port 版优先、BF 版仅兜底 |
-| run#11（进行中） | 目标：链接通过、产出两个 hex | 可能出现：`.ld` 段定义/内存溢出、仍缺符号 | 按 `run11.log` 继续修 |
+| **run#11** | **链接阶段**（首次走完全部 547 个目标文件），7 类未定义符号 | ① `IOConfigGPIO`/`IOConfigGPIOAF`（56 次）——`io.c` 里这两段只在 `#if defined(STM32F7) \|\| defined(STM32H7)` 下编译，G4 被排除；② `SystemCoreClock`/`AHBPrescTable`/`APBPrescTable`（52 次）——ST 的 CMSIS 模板 `system_stm32g4xx.c` 不在编译清单里；③ `_isr_vector_table_base`——我自己在 system 文件里少写了一个 `isr_` 前缀；④ `_init`——`-nostartfiles` 下没有 `crti.o`，而我在 startup 里恢复了 `bl __libc_init_array` | **已修**：`patch_common_headers.sh` 给 io.c 补 G4 分支；`target/system_stm32g4xx.c` 定义三个 CMSIS 符号并把 `SystemCoreClock` 同步为 144MHz；向量表符号改成链接脚本里的 `isr_vector_table_base`；`bl __libc_init_array` 重新注释掉（INAV 官方 F4/F7/H7 启动文件都不调用它） |
+| **run#12** | 编译期 12 个错误，全部同一个根因 | `rcc.h:33: 'RCC_AHB1ENR_GPIOAEN' undeclared; did you mean 'RCC_AHB2ENR_GPIOAEN'` —— 我把 G4 的 `ioPortDefs[]` 直接并进了 F7 分支，而 **G4 的 GPIO 时钟挂在 AHB2**，AHB1 的 bit0..5 是 DMA1/DMA2/DMAMUX | **已修**：io.c 单独给 G4 写一段 `ioPortDefs[]`，用 `RCC_AHB2(GPIOx)`；`rcc.c` 里 `RCC_ClockCmd` 早就实现了 `RCC_AHB2 → RCC->AHB2ENR` 分支，所以只需换 tag |
+| **run#13** | **链接通过，只差体积**：`region 'FLASH1' overflowed by 64128 bytes` | `.text` 需要 563840 字节，可用只有 488K。`-O2` 下 G4 HAL + INAV 导航栈装不进 512KB；另外我把向量表区留了 16K（实际只用 480 字节） | **处理**：① `OPTIMIZATION` 改 `-Os`（与 INAV 官方 512KB 目标一致）；② 链接脚本把向量表区压到 8K、config 挪到 `0x08002000`、FLASH1 增到 496K（多出 8K） |
+| **run#14** | **✅ 绿勾：两个 hex 产出** | 上一轮 64128 字节的体积缺口 | `-Os` + 向量表区 16K→8K（FLASH1 488K→496K）。结果：FLASH1 443572 B / 496 KB = **87.3%**，RAM 86896 B / 96 KB = 88.4%，CCM 13308 B。`objcopy --set-start 0x08000000` 生成两个 hex，映像范围 0x08000000–0x080704B3（459956 B），两变体 md5 不同（变体宏生效） |
 
 > 已核实：`target_stm32`（`cmake/stm32.cmake:349-350, 367`）确实把 `COMPILE_DEFINITIONS` 传给编译器；run#5 的编译命令行里同时出现了 `-DG4_RX_VARIANT_CRSF` / `-DG4_RX_VARIANT_SBUS`，说明 run#3 的修复生效、两个变体宏在编译期有效，两个 hex 会有真实差异。
 >
@@ -136,13 +139,54 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 
 ## 7. 下一步（我们的分工）
 
-- **你**：fork → 跑一次 Actions → 把 `build.log` 发我；并准备一块试验板、ST-Link（可选但强烈建议）。
-- **我**：按 `build.log` 逐条修驱动层、校准寄存器宏、调链接脚本，直到编译通过产出两个 hex；再根据你上板测试的现象继续调。
-- **不承诺**：可飞固件、成功周期、或 512KB 一定装得下。这是实验性 MCU 系列移植，官方维护者明确表示目前无人做过。
+- **你**：准备试验板 + ST-Link（DFU 也能刷，但 ST-Link 能救砖）；按第 8 节刷机、卸桨上电、把现象告知我。
+- **我**：按现象继续调（传感器识别、OSD、定点/定高/返航参数、DShot/电机方向）。
+- **不承诺**：硬件一次成功。这是社区首个 G474 的 INAV 移植，编译通过 ≠ 能飞；但所有寄存器级差异已经逐条落地并有据可查（5.1）。
 
 ---
 
-## 8. 参考
+## 8. 刷机与首飞（拿到 hex 之后）
+
+**先备份**：Betaflight 连上后 `diff all` → 存文本，`resource list` 也存一份。刷了 INAV 之后 BF 配置就没了。
+
+**选哪个 hex**
+
+| 你的接收机 | 刷这个 |
+|---|---|
+| 板载 ELRS（走 UART3，CRSF） | `BETAFPVG473_INAV10_ELRS-CRSF.hex` |
+| 大疆遥控器（走 UART1，SBUS） | `BETAFPVG473_INAV10_DJI-SBUS.hex` |
+
+两个固件协议都编进去了，区别只在**默认** `serialrx_provider` 与串口用途；刷错也能在 CLI 里改回来。
+
+**刷写方式**（三选一）
+
+1. **Betaflight 直刷**：BF 配置器 → 固件烧写器 → 选 "Load Firmware [Local]" → 选 hex → 烧写（BF 会自动进 DFU）。
+2. **DFU**：短接 BOOT 焊盘/按住 BOOT 上电 → 设备管理器出现 `STM32 BOOTLOADER` → 用 STM32CubeProgrammer 选 hex 烧到 `0x08000000`。
+3. **ST-Link**：SWD 接 GND/3V3/SWDIO/SWCLK → CubeProgrammer 烧 hex（**推荐**，能读回、能救砖）。
+
+**首次上电要确认的**
+
+```
+# INAV CLI
+version                # 第一行应显示 INAV 10.0.0 与 BETAFPVG473
+status                 # 看 MCU 主频/传感器/循环时间
+```
+
+- `status` 里 `GYRO/ACC` 必须识别到 **ICM42605/42688P**；
+- 有 `BARO`（SPL06/BMP280/DPS310 会自动探测）、`MAG`（QMC5883L）才说明 I2C（PA13/PA14）通了；
+- GPS 接 UART2：`set gps_provider = UBLOX`；
+- O4 天空端接 UART4：`set osd_displayport_device = MSP`，再把 MSP DisplayPort 指到 UART4 对应的序号（`set displayport_msp_serial = ...`，0 基编号请以 `serial` 命令列出的端口顺序为准），波特率 115200。
+
+**风险点（再强调）**
+
+1. **卸桨**上电；先用 `motor test` 小油门逐路确认转向与序号（S1 PB0/S2 PB1/S3 PB6/S4 PC13）。
+2. I2C 挪到 **PA13/PA14 会占用 SWD**：一旦 INAV 启动并初始化 I2C1，ST-Link 就连不上了。要留调试口就先别接 I2C，或改用 DFU 刷写。
+3. PC13 是 **TIM1_CH1N（互补通道）**，DShot 若异常先降到 `set motor_pwm_protocol = PWM`。
+4. 3IN1 的 ESC 是板载的，刷 INAV **不会**动 ESC 固件；但也别在解锁状态下乱试。
+
+---
+
+## 9. 参考
 
 - INAV `maintenance-10.x`（9.1/10.x 构建系统、`dma_at32f43x.c` 的 DMAMUX 模型、`config_streamer_stm32f7.c`）
 - Betaflight `BETAFPVG473` / `src/platform/STM32` G4 平台实现、`cmake/stm32g4.cmake`
