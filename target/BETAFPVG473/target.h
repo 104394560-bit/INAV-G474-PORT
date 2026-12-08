@@ -138,27 +138,14 @@
 #define USE_DSHOT
 #define USE_ESC_SENSOR
 
-// *************** 接收机变体（编译期二选一）********************
-// 由 CMakeLists.txt 传入 G4_RX_VARIANT_CRSF 或 G4_RX_VARIANT_SBUS。
-// 启用 USE_TARGET_CONFIG，让 target.c 里的 targetConfiguration() 设置
-// 默认 serialrx_provider 与串口功能，做到"刷哪个用哪个"。
-#if defined(G4_RX_VARIANT_CRSF) && defined(G4_RX_VARIANT_SBUS)
-#error "只能定义一个接收机变体宏"
-#endif
-#if !defined(G4_RX_VARIANT_CRSF) && !defined(G4_RX_VARIANT_SBUS)
-#error "必须定义 G4_RX_VARIANT_CRSF 或 G4_RX_VARIANT_SBUS"
-#endif
-
+// *************** 接收机变体 ************************************
+// 重要：INAV 的 get_stm32_target_features() 在 CMake 配置阶段会用
+//   arm-none-eabi-gcc -E -dD -D<TARGET_NAME> target.h
+// 单独预处理本文件来提取 USE_* 特性。此时 CMake 的 COMPILE_DEFINITIONS
+// 尚未生效，所以本文件里绝对不能出现 #error，也不能依赖变体宏做条件
+// 编译 —— run#3 就是因为这个 #error 在 configure 阶段直接 FATAL_ERROR。
+//
+// 两个接收机版本的差异全部放在 target.c 的 targetConfiguration() 里，
+// 由 CMakeLists.txt 经 COMPILE_DEFINITIONS 传入的
+// G4_RX_VARIANT_CRSF / G4_RX_VARIANT_SBUS 决定（刷哪个用哪个）。
 #define USE_TARGET_CONFIG
-
-#if defined(G4_RX_VARIANT_CRSF)
-#  define G4_DEFAULT_SERIALRX_PROVIDER   SERIALRX_CRSF
-#  define G4_DEFAULT_RX_PORT             SERIAL_PORT_USART3
-#  define G4_DEFAULT_RX_BAUD             420000
-#  define G4_RX_VARIANT_NAME             "ELRS/CRSF"
-#else
-#  define G4_DEFAULT_SERIALRX_PROVIDER   SERIALRX_SBUS
-#  define G4_DEFAULT_RX_PORT             SERIAL_PORT_USART1
-#  define G4_DEFAULT_RX_BAUD             100000
-#  define G4_RX_VARIANT_NAME             "DJI/SBUS"
-#endif

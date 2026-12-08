@@ -69,20 +69,29 @@ const int timerHardwareCount = sizeof(timerHardware) / sizeof(timerHardware[0]);
 #include "io/serial.h"
 #include "rx/rx.h"
 
+// 变体选择：只有显式定义了 G4_RX_VARIANT_SBUS 才走 SBUS，其余（含
+// G4_RX_VARIANT_CRSF 或宏意外缺失）一律按板载 ELRS/CRSF 兜底。
+// 这样即使 COMPILE_DEFINITIONS 没生效，也不会刷出一份"无接收机"的固件。
+#if defined(G4_RX_VARIANT_SBUS) && !defined(G4_RX_VARIANT_CRSF)
+#  define G4_RX_USE_SBUS 1
+#else
+#  define G4_RX_USE_SBUS 0
+#endif
+
 void targetConfiguration(void)
 {
     // 串口功能分配：GPS / MSP / O4 图传保持通用默认，仅覆盖接收机口
-#if defined(G4_RX_VARIANT_CRSF)
-    serialConfigMutable()->portConfigs[SERIAL_PORT_USART3].functionMask = FUNCTION_RX_SERIAL;
-    rxConfigMutable()->receiverType     = RX_TYPE_SERIAL;
-    rxConfigMutable()->serialrx_provider = SERIALRX_CRSF;
-    rxConfigMutable()->serialrx_inverted = 0;
-#else // G4_RX_VARIANT_SBUS
+#if G4_RX_USE_SBUS
     serialConfigMutable()->portConfigs[SERIAL_PORT_USART1].functionMask = FUNCTION_RX_SERIAL;
     rxConfigMutable()->receiverType     = RX_TYPE_SERIAL;
     rxConfigMutable()->serialrx_provider = SERIALRX_SBUS;
     // 大疆/标准 SBUS 为反相信号；若你的接收机输出非反相 SBUS，
     // 刷机后在 CLI 里执行 set serialrx_inverted = ON 即可。
+    rxConfigMutable()->serialrx_inverted = 0;
+#else
+    serialConfigMutable()->portConfigs[SERIAL_PORT_USART3].functionMask = FUNCTION_RX_SERIAL;
+    rxConfigMutable()->receiverType     = RX_TYPE_SERIAL;
+    rxConfigMutable()->serialrx_provider = SERIALRX_CRSF;
     rxConfigMutable()->serialrx_inverted = 0;
 #endif
 }
