@@ -116,11 +116,12 @@ LoopFillZerofastram_bss:
 
 /* Call the clock system intitialization function.*/
     bl  SystemInit
-/* Call static constructors（INAV 的 F7/H7 启动文件都会调用，等价的
- * .preinit_array/.init_array 由我们自写的 .ld 提供；BF 注释掉了这行，
- * 因为 BF 不用 libc 的构造函数机制，INAV 部分驱动依赖它） */
-    bl __libc_init_array
-/* Call the application's entry point.*/
+/* Call static constructors.
+ * 保持注释状态：INAV 所有 STM32 启动文件（F4/F7/H7）都不调用
+ * __libc_init_array —— 一是 INAV 的初始化不依赖 C++ 构造函数，二是因为
+ * 链接时用了 -nostartfiles，crti.o 里的 _init 不存在，调了反而会
+ * "undefined reference to `_init'"（run#11 实测）。
+ * Call the application's entry point.*/
 	bl	main
 
 LoopForever:

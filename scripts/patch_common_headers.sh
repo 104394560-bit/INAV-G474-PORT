@@ -203,6 +203,30 @@ patch_replace(
     "    return 1 << IO_GPIOPinIdx(io);",
     "IO_EXTI_Line 支持 G4",
 )
+# ioPortDefs[]：G4 的 GPIO 时钟同样挂在 AHB1（RCC_AHB1(GPIOx)），
+# 与 F7 那段表完全一致。没有这一条，ioPortDefs[] 在 G4 下根本不存在。
+patch_replace(
+    "drivers/io.c",
+    "#elif defined(STM32F7)\n"
+    "const struct ioPortDef_s ioPortDefs[] = {",
+    "#elif defined(STM32F7) || defined(STM32G4)\n"
+    "const struct ioPortDef_s ioPortDefs[] = {",
+    "ioPortDefs 表并入 F7 分支",
+)
+# IOConfigGPIO() / IOConfigGPIOAF()：G4 与 F7/H7 一样走 HAL_GPIO_Init
+# （GPIO_InitTypeDef 的 Mode/Speed/Pull/Alternate 位域布局相同）。
+# run#11 链接期 56 个 undefined reference（IOConfigGPIO 36 次、
+# IOConfigGPIOAF 20 次）就是这两段被 F7/H7 的条件编译排除掉了。
+patch_replace(
+    "drivers/io.c",
+    "#if defined(STM32F7) || defined(STM32H7)\n"
+    "\n"
+    "void IOConfigGPIO(IO_t io, ioConfig_t cfg)",
+    "#if defined(STM32F7) || defined(STM32H7) || defined(STM32G4)\n"
+    "\n"
+    "void IOConfigGPIO(IO_t io, ioConfig_t cfg)",
+    "IOConfigGPIO/AF 走 HAL 分支",
+)
 
 # --------------------------------------------------------------- exti.c -----
 # G4 的 EXTI 分组 IRQ 与 F4/F7/H7 完全一致（EXTI0..4 / EXTI9_5 / EXTI15_10）
