@@ -135,6 +135,24 @@ extern "C" {
 #include "stm32g4xx_hal_usart.h"
 #endif
 
+/* ########################## LL 驱动头文件 ############################### */
+/* ST 的 G4 HAL 里 stm32g4xx_hal.h 并不 include LL 头（F7/H7 会 include），
+ * 而 INAV 的 timer_impl_hal.c / bus_spi_hal_ll.c 直接调用 LL_xxx()。
+ * 这里由 HAL conf 统一补上，等价于 F7 上的行为。 */
+#ifdef USE_FULL_LL_DRIVER
+#include "stm32g4xx_ll_adc.h"
+#include "stm32g4xx_ll_bus.h"
+#include "stm32g4xx_ll_dma.h"
+#include "stm32g4xx_ll_dmamux.h"
+#include "stm32g4xx_ll_exti.h"
+#include "stm32g4xx_ll_gpio.h"
+#include "stm32g4xx_ll_rcc.h"
+#include "stm32g4xx_ll_spi.h"
+#include "stm32g4xx_ll_tim.h"
+#include "stm32g4xx_ll_usart.h"
+#include "stm32g4xx_ll_utils.h"
+#endif
+
 /* ############################## assert_param ############################# */
 #define assert_param(expr) ((void)0U)
 

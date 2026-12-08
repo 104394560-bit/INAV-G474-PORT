@@ -126,6 +126,24 @@ typedef void (*dmaCallbackHandlerFuncPtr)(DMA_t channelDescriptor);
     DMA_t dmaGetByRef(const DMA_Channel_TypeDef * ref);
     void dmaMuxEnable(DMA_t dma, uint32_t dmaMuxid);
 
+    /* --- LL 兼容层 ---------------------------------------------------------
+     * G4 只有 channel，没有 stream。INAV 的通用文件（timer_impl_hal.c）用的是
+     * F4/F7 的 stream 风格 LL 调用，这里把同名/同参的接口映射过去，
+     * 避免为了编过而大改上游文件。
+     * LL_DMA_CHANNEL_x 的数值就是 1..7，正好对上 DMA_TAG 里的 stream 字段。 */
+    #define LL_DMA_STREAM_0                 LL_DMA_CHANNEL_1
+    #define LL_DMA_STREAM_1                 LL_DMA_CHANNEL_1
+    #define LL_DMA_STREAM_2                 LL_DMA_CHANNEL_2
+    #define LL_DMA_STREAM_3                 LL_DMA_CHANNEL_3
+    #define LL_DMA_STREAM_4                 LL_DMA_CHANNEL_4
+    #define LL_DMA_STREAM_5                 LL_DMA_CHANNEL_5
+    #define LL_DMA_STREAM_6                 LL_DMA_CHANNEL_6
+    #define LL_DMA_STREAM_7                 LL_DMA_CHANNEL_7
+
+    #define LL_DMA_DisableStream            LL_DMA_DisableChannel
+    #define LL_DMA_EnableStream             LL_DMA_EnableChannel
+    #define LL_DMA_IsEnabledStream          LL_DMA_IsEnabledChannel
+
 #elif defined(AT32F43x)
     #define DEFINE_DMA_CHANNEL(d, s, f) { \
             .tag = DMA_TAG(d, s, 0), .dma = DMA##d, .ref = DMA##d##_CHANNEL##s, \

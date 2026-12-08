@@ -38,15 +38,15 @@ BUSDEV_REGISTER_SPI_TAG(busdev_icm42688, DEVHW_ICM42605, ICM42605_SPI_BUS, ICM42
 
 timerHardware_t timerHardware[] = {
     // Motors 1-4 (resource: M1 PB0, M2 PB1, M3 PB6, M4 PC13)
-    DEF_TIM(TIM3, CH3, PB0,  TIM_USE_OUTPUT_AUTO, 1, 0),  // S1
-    DEF_TIM(TIM3, CH4, PB1,  TIM_USE_OUTPUT_AUTO, 1, 0),  // S2
-    DEF_TIM(TIM4, CH1, PB6,  TIM_USE_OUTPUT_AUTO, 1, 0),  // S3
+    DEF_TIM(TIM3, CH3, PB0,  TIM_USE_OUTPUT_AUTO, TIMER_OUTPUT_NONE, 0),  // S1
+    DEF_TIM(TIM3, CH4, PB1,  TIM_USE_OUTPUT_AUTO, TIMER_OUTPUT_NONE, 0),  // S2
+    DEF_TIM(TIM4, CH1, PB6,  TIM_USE_OUTPUT_AUTO, TIMER_OUTPUT_NONE, 0),  // S3
 
     // PC13 only exposes complementary (N) timer channels on G4:
     // TIM1_CH1N (AF4) or TIM8_CH4N (AF6). DShot on the N channel needs
     // verification; fall back to DShot bitbang if the N channel DMA path
     // is not usable by INAV's timer code.
-    DEF_TIM(TIM8, CH4, PC13, TIM_USE_OUTPUT_AUTO, 1, 0),  // S4
+    DEF_TIM(TIM1, CH1N, PC13, TIM_USE_OUTPUT_AUTO, TIMER_OUTPUT_N_CHANNEL, 0),  // S4
 };
 
 const int timerHardwareCount = sizeof(timerHardware) / sizeof(timerHardware[0]);
