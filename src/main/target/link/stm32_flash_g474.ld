@@ -18,11 +18,15 @@
 **    存储组织重写，并去掉 F7 专有的 ITCM/tcm_code（G4 没有 ITCM）。
 **
 **  G474CE 存储组织（DBANK 双 Bank，页 2KB）：
-**    0x08000000 - 0x08003FFF   16K  向量表 + 启动代码
-**    0x08004000 - 0x08005FFF    8K  config（4 个 2KB 页，按页擦除）
-**    0x08006000 - 0x0807FFFF  488K  固件本体
+**    0x08000000 - 0x08001FFF    8K  向量表 + 启动代码（实测只用 480B）
+**    0x08002000 - 0x08003FFF    8K  config（4 个 2KB 页，按页擦除）
+**    0x08004000 - 0x0807FFFF  496K  固件本体
 **    0x20000000 - 0x20017FFF   96K  SRAM1(80K) + SRAM2(16K)，DMA 可访问
 **    0x20018000 - 0x2001FFFF   32K  CCM SRAM，仅 CPU 可访问（栈/fastram 用）
+**
+**  预留区的压缩：最初把向量表区留了 16K、FLASH1 只有 488K；run#13 的 -O2
+**  版本超出 FLASH1 64128 字节，把向量表区压到 8K 可以把 8K 还给代码区
+**  （496K）。真正解决体积的是 -Os（见 cmake/stm32g4.cmake）。
 **
 *****************************************************************************
 */
@@ -37,9 +41,9 @@ ENTRY(Reset_Handler)
 /* Specify the memory areas */
 MEMORY
 {
-    FLASH (rx)         : ORIGIN = 0x08000000, LENGTH = 16K
-    FLASH_CONFIG (r)   : ORIGIN = 0x08004000, LENGTH = 8K
-    FLASH1 (rx)        : ORIGIN = 0x08006000, LENGTH = 488K
+    FLASH (rx)         : ORIGIN = 0x08000000, LENGTH = 8K
+    FLASH_CONFIG (r)   : ORIGIN = 0x08002000, LENGTH = 8K
+    FLASH1 (rx)        : ORIGIN = 0x08004000, LENGTH = 496K
 
     RAM (rwx)          : ORIGIN = 0x20000000, LENGTH = 96K
     CCM (rwx)          : ORIGIN = 0x20018000, LENGTH = 32K

@@ -122,7 +122,12 @@ function(target_stm32g4xx)
 endfunction()
 
 # STM32G474CEU6: 512KB Flash / 128KB SRAM，无外部晶振（HSE=0，用 HSI）。
-# 强制 -O2 控制体积（512KB 上放导航栈余量很紧）。
+#
+# 优化等级用 -Os 而不是 -O2：run#13 用 -O2 链接时 .text 需要 563840 字节，
+# 而 512KB 里除去向量表/config 只剩 488K，超出 64128 字节。G4 的 HAL 本身
+# 比 F4/F7 的更胖，再叠加 INAV 导航栈（定点/定高/返航 + GPS + MAG + BARO +
+# MSP DisplayPort），-Os 是能塞进 512KB 的现实选择。INAV 官方对 512KB 目标
+# 也是用 -Os。
 #
 # 参数：
 #   name          固件 target 名
@@ -141,7 +146,7 @@ function(target_stm32g474ce name variant_def)
             # system_stm32g4xx.c），不依赖 HSE_VALUE 的数值。
             ${variant_def}
         LINKER_SCRIPT stm32_flash_g474
-        OPTIMIZATION -O2
+        OPTIMIZATION -Os
         ${ARGN}
     )
 endfunction()
