@@ -40,15 +40,15 @@ static uint32_t clockWaitReady(volatile uint32_t *reg, uint32_t mask)
 }
 
 /* SWS 是两位状态码，不能像 RDY 那样只判断“非零”：HSI=01、HSE=10、
- * PLL=11。必须等两位都等于 PLL，才算真正切换完成。 */
-static uint32_t clockWaitSysclkPll(void)
+ * PLL=11。必须等两位都等于目标值，才算真正切换完成。 */
+static uint32_t clockWaitSysclk(uint32_t status)
 {
     uint32_t timeout = CLOCK_TIMEOUT;
-    while (((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) &&
+    while (((RCC->CFGR & RCC_CFGR_SWS) != status) &&
            (timeout-- != 0U)) {
         __NOP();
     }
-    return ((RCC->CFGR & RCC_CFGR_SWS) == RCC_CFGR_SWS_PLL) ? 1U : 0U;
+    return ((RCC->CFGR & RCC_CFGR_SWS) == status) ? 1U : 0U;
 }
 
 void SystemInit(void)
@@ -63,14 +63,35 @@ void SystemInit(void)
         while (1) { }
     }
 
-    RCC->CFGR = 0x00000000U;
-    RCC->PLLCFGR = 0x00001000U;
-    RCC->CR &= ~(RCC_CR_HSEON | RCC_CR_CSSON | RCC_CR_PLLON);
+    /* 若从 ROM DFU 跳转进来时 PLL 仍在运行，先切回 HSI 并等 SWS 确认，
+     * 再关闭和重配 PLL；不可在 PLL 仍为系统时钟时直接改 PLLCFGR。 */
+    RCC->CFGR = RCC_CFGR_SW_HSI
+              | RCC_CFGR_HPRE_DIV1
+              | RCC_CFGR_PPRE1_DIV1
+              | RCC_CFGR_PPRE2_DIV1;
+    if (!clockWaitSysclk(RCC_CFGR_SWS_HSI)) {
+        while (1) { }
+    }
+    RCC->CR &= ~RCC_CR_PLLON;
+    {
+        uint32_t timeout = CLOCK_TIMEOUT;
+        while (((RCC->CR & RCC_CR_PLLRDY) != 0U) && (timeout-- != 0U)) {
+            __NOP();
+        }
+        if ((RCC->CR & RCC_CR_PLLRDY) != 0U) {
+            while (1) { }
+        }
+    }
+    RCC->CR &= ~(RCC_CR_HSEON | RCC_CR_CSSON);
     RCC->CIER = 0x00000000U;
 
     /* HSI16 /4 = 4MHz；4MHz *72 = 288MHz VCO；/R2 = 144MHz SYSCLK；
-     * /Q6 = 48MHz USB。G4 的 PLL 分频字段采用“实际值减 2/减 1”编码。 */
+     * /Q6 = 48MHz USB。G4 的 PLL 分频字段采用“实际值减 2/减 1”编码。
+     * PLLQEN/PLLREN 是 G4 新增的输出使能位，缺少它们即使 PLLRDY=1，
+     * PLLQ/PLLR 也不会有时钟输出，USB 与 SYSCLK 都无法工作。 */
     RCC->PLLCFGR = RCC_PLLCFGR_PLLSRC_HSI
+                 | RCC_PLLCFGR_PLLQEN
+                 | RCC_PLLCFGR_PLLREN
                  | ((PLL_M - 1U) << RCC_PLLCFGR_PLLM_Pos)
                  | (PLL_N << RCC_PLLCFGR_PLLN_Pos)
                  | ((PLL_Q - 1U) << RCC_PLLCFGR_PLLQ_Pos)
@@ -88,7 +109,7 @@ void SystemInit(void)
               | RCC_CFGR_HPRE_DIV1
               | RCC_CFGR_PPRE1_DIV1
               | RCC_CFGR_PPRE2_DIV1;
-    if (!clockWaitSysclkPll()) {
+    if (!clockWaitSysclk(RCC_CFGR_SWS_PLL)) {
         while (1) { }
     }
 
