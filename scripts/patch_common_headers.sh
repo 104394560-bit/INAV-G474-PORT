@@ -57,6 +57,29 @@ if os.path.isfile(p):
 else:
     log("[WARN] 未找到 platform.h")
 
+# ------------------------------------------------------ config_streamer.h ----
+# G4 只支持 64-bit 双字编程，streamer 的 buffer 必须是 8 字节（默认走 4）。
+# 不注入这一分支的话，impl_write_word 拿到的 buffer 只有 4 字节有效数据，
+# 双字编程会写进未初始化的高 4 字节。
+p = os.path.join(src, "config", "config_streamer.h")
+if os.path.isfile(p):
+    t = open(p, encoding="utf-8", errors="surrogateescape").read()
+    if "defined(STM32G4)" in t:
+        log("[skip] config_streamer.h 已含 STM32G4 分支")
+    else:
+        anchor = "#elif defined(STM32H7)"
+        g4_buf = ("#elif defined(STM32G4)\n"
+                  "/* G4 only supports 64-bit double-word programming */\n"
+                  "#define CONFIG_STREAMER_BUFFER_SIZE 8\n")
+        if anchor in t:
+            t = t.replace(anchor, g4_buf + anchor, 1)
+            open(p, "w", encoding="utf-8", errors="surrogateescape").write(t)
+            log("[patch] config_streamer.h 插入 G4 分支 (CONFIG_STREAMER_BUFFER_SIZE=8)")
+        else:
+            log("[WARN] config_streamer.h 未找到 '#elif defined(STM32H7)' 锚点，需手工加 G4 分支")
+else:
+    log("[WARN] 未找到 config/config_streamer.h")
+
 if os.path.isfile(os.path.join(port, "src", "main", "drivers", "dma.h")):
     log("[info] drivers/dma.h 由 port 提供 G4 专用完整版，build_all.sh 已覆盖")
 else:

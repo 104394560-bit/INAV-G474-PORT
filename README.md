@@ -2,7 +2,7 @@
 
 > **一句话现状**：这是一套**可一键云端编译、可迭代**的移植工程骨架 + 第一批驱动代码，**不是刷上就能飞的成品固件**。两个 `.hex` 只有在云端编译通过并经过硬件验证之后才成立。请务必先读完底部的「风险与边界」。
 
-> **当前迭代（run#5 修复，2026-12-08）**：run#3 的 `#error` 已解决，CMake 配置成功（319 targets）；但 run#5 里 `ninja` 两个固件都在第一步失败——缺少 `stm32g4xx_hal_conf.h`。另外发现 **CI 的绿勾是假的**：脚本用 `|| warn` 吞掉了编译失败、退出码仍为 0。已补齐 HAL 配置、消除宏重定义、并让编译失败真正变红叉。**本次需替换 4 个文件**（见 5.1），重跑后把 `build.log` 发我。
+> **当前迭代（run#6 修复，2026-12-08）**：CMake 配置**完全通过**（319 targets、ARM GCC 自动就绪），第一次真正进入 C 源码编译。首个阻塞是 `config_streamer_stm32g4.c` 的 `conflicting types` —— 我把通用层的 `config_streamer_init/write/flush` 也自己实现了一遍，而 INAV 的约定是各 MCU 只提供三个 `impl_*` 函数。本轮按 F7 结构重写为纯 impl 层，并给 `config_streamer.h` 注入 G4 的 8 字节 buffer 分支（G4 只能 64-bit 双字编程）；同时 CI 改为 `ninja -k 0`，一轮暴露全部错误。**本次需替换 4 个文件**（见 5.1）。
 
 ---
 
@@ -108,7 +108,8 @@ docker run --rm -v "$PWD/out:/out" inav-g4
 | **run#3** | **配置阶段 FATAL_ERROR** | `get_stm32_target_features()` 在 configure 阶段用 `arm-none-eabi-gcc -E -dD -D<NAME> target.h` 单独预处理 `target.h` 提取 `USE_*` 特性，此时 CMake 的 `COMPILE_DEFINITIONS`（变体宏）尚未生效，于是 `target.h` 里的 `#error "必须定义 G4_RX_VARIANT_*"` 让预处理器返回非零，CMake 报 `error extracting features for stm32 target BETAFPVG473_CRSF` | **已修**：变体判断从 `target.h` 全部移到 `target.c` 的 `targetConfiguration()`；`target.h` 只保留 `#define USE_TARGET_CONFIG`，不再有 `#error`、不再依赖变体宏。`target.c` 增加兜底：只有显式定义 `G4_RX_VARIANT_SBUS` 才走 SBUS，其余按板载 ELRS/CRSF |
 | run#4 | 未回传日志 | 情况未知 | — |
 | **run#5** | **绿勾，但编译实际失败** | ① `src/utils/settings.rb` 编译类型探测文件时，`stm32g4xx_hal.h` 找不到 `stm32g4xx_hal_conf.h`（BF 的 G4 库只有 `..._conf_template.h`）→ `No types resolved` → `ninja` 第一步 `FAILED`；② 命令行同时出现 `-DHSE_VALUE=8000000`（INAV 全局）与 `-DHSE_VALUE=0`（本工程）；③ **`build_all.sh` 用 `\|\| warn` 吞掉 ninja 失败、脚本退出 0，Actions 显示"假绿勾"** | **已修**：① 新增 `lib/STM32G4/stm32g4xx_hal_conf.h`（裁剪版，只启用实际编译的 HAL 模块，时钟常量用 `!defined` 保护避免重定义），由 `build_all.sh` 复制到 G4 HAL `Inc/`；② `cmake/stm32g4.cmake` 去掉 `HSE_VALUE=0`；③ `build_all.sh` 记录失败并在末尾 `exit 1`，CI 变红叉，日志仍由 `if: always()` 步骤上传 |
-| run#6（待跑） | 预期进入 C 源码编译 | 派生驱动 / HAL 接口 / USB / 链接脚本的寄存器级不匹配 | 按新的 `build.log` 逐条修 |
+| **run#6** | **CMake 配置通过，进入 C 源码编译；首个文件失败** | `config_streamer_stm32g4.c:34/47/94: conflicting types for 'config_streamer_init' / 'config_streamer_write' / 'config_streamer_flush'` —— 我的初版把 INAV 通用层（`config_streamer.c` 里的 init/start/write/flush/finish）也实现了，而 INAV 的约定是各 MCU **只**提供 `config_streamer_impl_unlock` / `_lock` / `_write_word` 三个函数（对照 `config_streamer_stm32f7.c`）。另：G4 只支持 64-bit 双字编程，`config_streamer.h` 里 buffer 必须 8 字节而非默认 4 | **已修**：① `config_streamer_stm32g4.c` 按 F7 结构重写，只留三个 impl 函数；擦除按 2KB 页 + Bank 计算，编程用 `FLASH_TYPEPROGRAM_DOUBLEWORD`，并加 `#if CONFIG_STREAMER_BUFFER_SIZE != 8 #error` 编译期校验；② `patch_common_headers.sh` 给 `config_streamer.h` 注入 `#elif defined(STM32G4) → CONFIG_STREAMER_BUFFER_SIZE 8`；③ `build_all.sh` 改用 `ninja -k 0`，一轮暴露全部编译错误 |
+| run#7（待跑） | 预期批量暴露驱动层错误 | ADC345 / G4 timer / DMAMUX / HAL PCD USB / 各驱动的 INAV 接口签名不匹配 | 按 `run7.log` 批量修 |
 
 > 已核实：`target_stm32`（`cmake/stm32.cmake:349-350, 367`）确实把 `COMPILE_DEFINITIONS` 传给编译器；run#5 的编译命令行里同时出现了 `-DG4_RX_VARIANT_CRSF` / `-DG4_RX_VARIANT_SBUS`，说明 run#3 的修复生效、两个变体宏在编译期有效，两个 hex 会有真实差异。
 >

@@ -1,19 +1,29 @@
 /*
- * STM32G4 内部 Flash 配置写入 —— G4 PORT 手写实现
+ * STM32G4 内部 Flash 配置写入 —— 只实现 impl 层
  *
- * 参照 INAV config/config_streamer_stm32f7.c 的接口，按 G4 特性改写：
- *   * G4 Flash 页大小 2KB（FLASH_PAGE_SIZE，不是 F7 的扇区）
- *   * G474 512KB，双 Bank（DBANK=1 时每 bank 256KB / 128 页）
- *   * 写粒度：G4 支持 64-bit / 32-bit 双字编程（FLASH_TYPEPROGRAM_DOUBLEWORD）
- *   * 擦除：FLASH_TYPEERASE_PAGES，按页号
+ * INAV 的结构（见 config/config_streamer.c）：
+ *   通用逻辑（init/start/write/flush/finish/status）在 config_streamer.c 里，
+ *   各 MCU 只提供三个 impl 函数：
+ *       config_streamer_impl_unlock()
+ *       config_streamer_impl_lock()
+ *       config_streamer_impl_write_word(c, buffer)
+ *   run#6 的报错 "conflicting types for config_streamer_init" 就是因为我第一版
+ *   把通用层的函数也自己实现了一遍。本文件已按 F7 实现（config_streamer_stm32f7.c）
+ *   的结构重写，只保留 impl 层。
  *
- * 配置区位于 Flash 末尾若干页，链接脚本需预留（见 README 的 linker 说明）。
- * 首轮编译按 build.log 校准 HAL 宏名（FLASH_TYPEPROGRAM_DOUBLEWORD /
- * FLASH_FLAG_xxx / 页号计算方式）。
+ * G4 Flash 组织（STM32G474CE，512KB，DBANK=1 双 Bank）：
+ *   Bank1: 0x08000000 - 0x0803FFFF   128 页 × 2KB
+ *   Bank2: 0x08040000 - 0x0807FFFF   128 页 × 2KB
+ *   页大小 FLASH_PAGE_SIZE = 0x800 (2KB)
+ *   config 区由链接脚本的 FLASH_CONFIG region 决定（BF 的 g4 split ld 里
+ *   = 0x08004000, 8KB，落在 Bank1 第 8 页起），并已导出
+ *   __config_start / __config_end，与 INAV config_eeprom.c 的用法一致。
+ *
+ * 编程粒度：G4 只支持 64-bit 双字编程（FLASH_TYPEPROGRAM_DOUBLEWORD），
+ * 因此 config_streamer.h 里对 G4 把 CONFIG_STREAMER_BUFFER_SIZE 设为 8
+ * （由 patch_common_headers.sh 注入），下方有编译期校验。
  */
 
-#include <stdbool.h>
-#include <stdint.h>
 #include <string.h>
 
 #include "platform.h"
@@ -21,86 +31,65 @@
 #include "drivers/system.h"
 #include "config/config_streamer.h"
 
-#if defined(STM32G4)
+#if defined(STM32G4) && !defined(CONFIG_IN_RAM) && !defined(CONFIG_IN_EXTERNAL_FLASH)
 
-/* 由链接脚本导出：配置区起始地址与长度（需与 stm32_flash_g474.ld 对齐） */
-extern uint8_t __config_start;
-extern uint8_t __config_end;
+#if CONFIG_STREAMER_BUFFER_SIZE != 8
+#error "STM32G4 requires CONFIG_STREAMER_BUFFER_SIZE == 8 (64-bit double-word programming)"
+#endif
 
-#define CONFIG_FLASH_SIZE   ((uint32_t)((uint32_t)&__config_end - (uint32_t)&__config_start))
-
-static uint32_t currentAddress;
-
-void config_streamer_init(void)
+void config_streamer_impl_unlock(void)
 {
-    currentAddress = (uint32_t)&__config_start;
-}
-
-uint32_t config_streamer_get_sector_address(void) { return currentAddress; }
-
-/* 返回该地址所在页的起始地址（G4 页 = 2KB，双 Bank 连续编址） */
-static uint32_t pageBegin(uint32_t addr)
-{
-    return addr & ~(FLASH_PAGE_SIZE - 1U);
-}
-
-bool config_streamer_write(uint8_t * data, uint32_t size)
-{
-    // 逐页擦除：先擦掉整个配置区
     HAL_FLASH_Unlock();
-    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
-
-    FLASH_EraseInitTypeDef erase = {0};
-    uint32_t pageError = 0;
-    uint32_t startPage = ((uint32_t)&__config_start - FLASH_BASE) / FLASH_PAGE_SIZE;
-    uint32_t pages     = (CONFIG_FLASH_SIZE + FLASH_PAGE_SIZE - 1U) / FLASH_PAGE_SIZE;
-    erase.TypeErase    = FLASH_TYPEERASE_PAGES;
-    erase.Banks        = FLASH_BANK_1;          // 双 Bank 跨 bank 时需分段，见下方 TODO
-    erase.Page         = startPage;
-    erase.NbPages      = pages;
-    if (HAL_FLASHEx_Erase(&erase, &pageError) != HAL_OK) {
-        HAL_FLASH_Lock();
-        return false;
-    }
-
-    // 双字（8 字节）编程
-    uint32_t addr = (uint32_t)&__config_start;
-    uint32_t remaining = size;
-    uint8_t *p = data;
-    while (remaining >= 8U) {
-        uint64_t dw;
-        memcpy(&dw, p, 8);
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr, dw) != HAL_OK) {
-            HAL_FLASH_Lock();
-            return false;
-        }
-        addr += 8; p += 8; remaining -= 8;
-    }
-    if (remaining) {
-        uint64_t dw = 0xFFFFFFFFFFFFFFFFULL;
-        memcpy(&dw, p, remaining);
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr, dw) != HAL_OK) {
-            HAL_FLASH_Lock();
-            return false;
-        }
-        addr += 8;
-    }
-    HAL_FLASH_Lock();
-    currentAddress = addr;
-    return true;
 }
 
-/* 配置写入前的擦除由 write() 内部完成，这里保留接口 */
-bool config_streamer_flush(void) { return true; }
-
-bool config_streamer_read(uint8_t * data, uint32_t size)
+void config_streamer_impl_lock(void)
 {
-    memcpy(data, (void *)&__config_start, size);
-    return true;
+    HAL_FLASH_Lock();
 }
 
-// TODO(G4-port): 若配置区跨越 BANK1/BANK2 边界（0x08040000），erase.Banks
-// 需按段分别设置 FLASH_BANK_1 / FLASH_BANK_2。当前假定配置区全在 BANK2 尾部
-// 且 HAL 的 Page 编号为全局页号；如校准失败请按 build.log / 实测调整。
+/* 地址落在哪个 Bank。config 区（0x08004000）恒在 Bank1，但写成通用形式，
+ * 以免以后把配置区挪到 Bank2 时静默出错。 */
+static uint32_t getBankForAddress(uint32_t address)
+{
+#if defined(FLASH_BANK_2)
+    return (address < (FLASH_BASE + FLASH_BANK_SIZE)) ? FLASH_BANK_1 : FLASH_BANK_2;
+#else
+    return FLASH_BANK_1;
+#endif
+}
+
+int config_streamer_impl_write_word(config_streamer_t *c, config_streamer_buffer_align_type_t *buffer)
+{
+    if (c->err != 0) {
+        return c->err;
+    }
+
+    /* 跨到新的一页时先擦除该页（与 F7 impl 同样的策略） */
+    if ((c->address % FLASH_PAGE_SIZE) == 0) {
+        const uint32_t offset = c->address - FLASH_BASE;
+
+        FLASH_EraseInitTypeDef erase = {
+            .TypeErase = FLASH_TYPEERASE_PAGES,
+            .Banks     = getBankForAddress(c->address),
+            .Page      = (offset % FLASH_BANK_SIZE) / FLASH_PAGE_SIZE,
+            .NbPages   = 1,
+        };
+
+        uint32_t pageError = 0;
+        if (HAL_FLASHEx_Erase(&erase, &pageError) != HAL_OK) {
+            return -1;
+        }
+    }
+
+    uint64_t value;
+    memcpy(&value, buffer, sizeof(value));
+
+    if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, c->address, value) != HAL_OK) {
+        return -2;
+    }
+
+    c->address += CONFIG_STREAMER_BUFFER_SIZE;
+    return 0;
+}
 
 #endif // STM32G4

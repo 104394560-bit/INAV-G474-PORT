@@ -171,7 +171,9 @@ else
     BUILD_FAILED=0
     for TGT in BETAFPVG473_CRSF BETAFPVG473_SBUS; do
         log "    ninja $TGT"
-        if ninja -j2 "$TGT" 2>&1 | tee "build-$TGT.log"; then
+        # -k 0：出错后继续编译，尽量把这一轮的所有编译错误一次性暴露出来。
+        # 不加的话每轮 CI 只能看到第一个失败文件，一次修一个，迭代效率极低。
+        if ninja -j2 -k 0 "$TGT" 2>&1 | tee "build-$TGT.log"; then
             log "    $TGT 编译成功"
         else
             warn "$TGT 编译失败（见 build-$TGT.log，属预期内的迭代起点）"
