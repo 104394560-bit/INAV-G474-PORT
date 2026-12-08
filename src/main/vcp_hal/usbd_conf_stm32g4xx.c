@@ -8,15 +8,15 @@
   * 根本不存在。因此本文件按 ST 的 CDC_Standalone 例程重写，但保留
   * INAV 需要的 USBD_LL_* 接口形状（与 F7 版一一对应）。
   *
-  * PMA（Packet Memory Area）分配：G4 共 1024 字节。
-  *   BTABLE 位于 PMA 起始，8 个端点 × 8 字节 = 64 字节(0x40)
-  *   0x40 : EP0 OUT  64B
-  *   0x80 : EP0 IN   64B
-  *   0xC0 : CDC IN   64B
-  *   0x100: CDC OUT  64B
-  *   0x140: CDC CMD   8B
-  * （ST 官方例程用 0x14 起，那是 4 端点的 BTABLE 布局；这里按 8 端点留足，
-  *   地址全部 8 字节对齐，符合 RM0440 对 PMA 的要求。）
+ * PMA（Packet Memory Area）分配：G4 共 1024 字节。
+ *   与 Betaflight 4.5.1 BETAFPVG473 的实测配置一致：
+ *   0x014: EP0 OUT  64B
+ *   0x054: EP0 IN   64B
+ *   0x094: CDC IN   64B
+ *   0x0D4: CDC OUT  64B
+ *   0x114: CDC CMD   8B
+ *   HAL_PCDEx_PMAConfig() 的地址单位是 PMA 内的 16-bit 字偏移，不是普通
+ *   字节地址；不要按“8 端点 BTABLE = 0x40 字节”自行放大到 0x40 起。
   *
   * 基于 STMicroelectronics 的 CDC_Standalone 例程（BSD-3-Clause）改写。
   ******************************************************************************
@@ -36,11 +36,13 @@ PCD_HandleTypeDef hpcd;
 /* ------------------------------------------------------------------------- */
 /* PMA 布局                                                                   */
 /* ------------------------------------------------------------------------- */
-#define PMA_EP0_OUT_ADDR    0x40
-#define PMA_EP0_IN_ADDR     0x80
-#define PMA_CDC_IN_ADDR     0xC0
-#define PMA_CDC_OUT_ADDR    0x100
-#define PMA_CDC_CMD_ADDR    0x140
+/* 直接采用 Betaflight 4.5.1 在 BETAFPVG473 上实测可用的 PMA 布局，
+ * 避免按“8 端点 BTABLE = 0x40”推算出的地址与 HAL 的 PMA 地址单位不一致。 */
+#define PMA_EP0_OUT_ADDR    0x14
+#define PMA_EP0_IN_ADDR     0x54
+#define PMA_CDC_IN_ADDR     0x94
+#define PMA_CDC_OUT_ADDR    0xD4
+#define PMA_CDC_CMD_ADDR    0x114
 
 /* G4 的 stm32g4xx_hal_gpio_ex.h 里漏掉了 USB 的 AF 宏（ST 已知问题），
  * 只定义了其他外设的 AF10。USB FS 在 PA11/PA12 上是 AF10（RM0440 表 12）。 */

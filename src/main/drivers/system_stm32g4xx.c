@@ -64,6 +64,13 @@ void systemInit(void)
 
     enableGPIOPowerUsageAndNoiseReductions();
 
+    /* G4 的 USB Type-C 死电池下拉（PWR_CR3.UCPD_DBDIS）在上电后默认有效。
+     * BF 4.5.1 对同一块板在 systemInit() 中把它关掉；只关 dead battery，
+     * 不动 UCPD_STDBY，否则会影响按住 BOOT 进入 ROM bootloader。 */
+    RCC->APB1ENR1 |= RCC_APB1ENR1_PWREN;
+    (void)RCC->APB1ENR1;
+    PWR->CR3 |= PWR_CR3_UCPD_DBDIS;
+
     // 1MHz 周期计数器（DWT）
     cycleCounterInit();
 

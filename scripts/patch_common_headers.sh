@@ -453,37 +453,9 @@ patch_replace(
 )
 
 # ---------------------------------------------------------- fc/fc_init.c -----
-# run#21 启动诊断：用 LED 闪烁次数定位卡点。
-patch_replace(
-    "fc/fc_init.c",
-    "void init(void)\n{",
-    "#if defined(STM32G4)\n"
-    "extern void g4BootDiag(unsigned code);\n"
-    "#endif\n\n"
-    "void init(void)\n{\n"
-    "#if defined(STM32G4)\n"
-    "    g4BootDiag(3);\n"
-    "#endif",
-    "启动诊断：INAV init 入口（3 次）",
-)
-patch_replace(
-    "fc/fc_init.c",
-    "#ifdef USE_VCP\n"
-    "    // Early initialize USB hardware\n"
-    "    usbVcpInitHardware();\n"
-    "#endif",
-    "#ifdef USE_VCP\n"
-    "#if defined(STM32G4)\n"
-    "    g4BootDiag(4);\n"
-    "#endif\n"
-    "    // Early initialize USB hardware\n"
-    "    usbVcpInitHardware();\n"
-    "#if defined(STM32G4)\n"
-    "    g4BootDiag(5);\n"
-    "#endif\n"
-    "#endif",
-    "启动诊断：USB 前（4 次）/后（5 次）",
-)
+# run#22：移除 run#21 的启动 LED 诊断补丁，恢复 INAV 原生 init()。
+# 诊断视频已经证明 CPU 能进入应用并持续运行；保留长时间闪烁只会拖慢启动
+# 并干扰用户对正常状态灯的判读。USB 问题改由 HSI48/CRS/CLK48SEL 修复。
 
 # ---------------------------------------------------------------- 自查 ------
 # G4 引脚表是否已就位（由 build_all.sh 从 port/src/main/drivers 复制）
