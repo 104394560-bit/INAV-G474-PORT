@@ -27,6 +27,14 @@ jobs:
         with:
           path: portrepo
 
+      - name: Normalize line endings
+        shell: bash
+        run: |
+          # Uploaded scripts may arrive with CRLF, which breaks bash instantly.
+          find portrepo -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.py' \) -print0 \
+            | xargs -0 -r sed -i 's/\r$//'
+          head -1 portrepo/scripts/build_run28.sh | od -c | head -2 || true
+
       - name: Install host build tools
         run: |
           sudo apt-get update
@@ -50,9 +58,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
-          find "$GITHUB_WORKSPACE/work/inav" -type f \( -name '*.hex' -o -name '*.bin' -o -name '*.map' \) \
-            -print 2>/dev/null | while read -r f; do cp "$f" "$GITHUB_WORKSPACE/out/"; done
-          cp "$GITHUB_WORKSPACE/build.log" "$GITHUB_WORKSPACE/out/" 2>/dev/null || true
+          if [ -d "$GITHUB_WORKSPACE/work/inav" ]; then
+            find "$GITHUB_WORKSPACE/work/inav" -type f \( -name '*.hex' -o -name '*.bin' -o -name '*.map' \) \
+              -print | while read -r f; do cp "$f" "$GITHUB_WORKSPACE/out/" || true; done
+          else
+            echo "work/inav missing - build died before cloning INAV" > "$GITHUB_WORKSPACE/out/NO_INAV_TREE.txt"
+          fi
+          cp "$GITHUB_WORKSPACE/build.log" "$GITHUB_WORKSPACE/out/" 2>/dev/null || \
+            echo "build.log missing" > "$GITHUB_WORKSPACE/out/NO_BUILD_LOG.txt"
           ls -la "$GITHUB_WORKSPACE/out" || true
 
       - name: Upload artifacts
