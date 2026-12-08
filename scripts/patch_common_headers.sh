@@ -203,15 +203,28 @@ patch_replace(
     "    return 1 << IO_GPIOPinIdx(io);",
     "IO_EXTI_Line 支持 G4",
 )
-# ioPortDefs[]：G4 的 GPIO 时钟同样挂在 AHB1（RCC_AHB1(GPIOx)），
-# 与 F7 那段表完全一致。没有这一条，ioPortDefs[] 在 G4 下根本不存在。
+# ioPortDefs[]：G4 的 GPIO 时钟挂在 **AHB2**（RCC_AHB2ENR_GPIOxEN），
+# 不是 F4/F7 的 AHB1。run#12 就是因为我先把 G4 并进 F7 分支，导致
+# rcc.h:33 的 RCC_AHB1(GPIOA) 展开成不存在的 RCC_AHB1ENR_GPIOAEN。
+# G4 上 AHB1ENR bit0..5 是 DMA1/DMA2/DMAMUX/... 一旦误用会去开 DMA 而不是
+# GPIO，所以必须单独一段，而不是简单并入 F7。
 patch_replace(
     "drivers/io.c",
     "#elif defined(STM32F7)\n"
     "const struct ioPortDef_s ioPortDefs[] = {",
-    "#elif defined(STM32F7) || defined(STM32G4)\n"
+    "#elif defined(STM32G4)\n"
+    "/* G4: GPIO 时钟在 AHB2（RCC_AHB2ENR_GPIOxEN） */\n"
+    "const struct ioPortDef_s ioPortDefs[] = {\n"
+    "    { RCC_AHB2(GPIOA) },\n"
+    "    { RCC_AHB2(GPIOB) },\n"
+    "    { RCC_AHB2(GPIOC) },\n"
+    "    { RCC_AHB2(GPIOD) },\n"
+    "    { RCC_AHB2(GPIOE) },\n"
+    "    { RCC_AHB2(GPIOF) },\n"
+    "};\n"
+    "#elif defined(STM32F7)\n"
     "const struct ioPortDef_s ioPortDefs[] = {",
-    "ioPortDefs 表并入 F7 分支",
+    "ioPortDefs 表用 AHB2（G4 专属）",
 )
 # IOConfigGPIO() / IOConfigGPIOAF()：G4 与 F7/H7 一样走 HAL_GPIO_Init
 # （GPIO_InitTypeDef 的 Mode/Speed/Pull/Alternate 位域布局相同）。
